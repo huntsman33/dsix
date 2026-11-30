@@ -9,7 +9,8 @@
 # Usage: scripts/release.sh TAG [-t file ...] [-o old-description] [-n]      (-n: build and package only, no card)
 # Example: scripts/release.sh w97p -t user/microwin/src/demos/nanox/dsdesk.c -o network-menu-fix
 set -e
-cd "$(dirname "$0")/.."
+. "$(dirname "$0")/env.sh"
+cd "$DSIX_ROOT"
 . scripts/card.sh
 
 TAG="$1"
@@ -48,7 +49,7 @@ ROM=$OUT/dslinux-dsimode-$TAG-uc3.nds
 [ -f "$ROM" ] || { echo "PACKAGING FAILED: no $ROM (see out/logs/$TAG-package.log)"; exit 1; }
 
 echo "== 3. size"
-OFF=$(/opt/wonderful/thirdparty/blocksds/core/tools/ndstool/ndstool -i "$ROM" | grep "DSi9 ROM offset" | awk '{print $NF}')
+OFF=$("$NDSTOOL" -i "$ROM" | grep "DSi9 ROM offset" | awk '{print $NF}')
 LEFT=$(( 0x400000 - OFF ))
 echo "ROM $(stat -c %s $ROM) bytes, ARM9 part ends at $OFF, $((LEFT / 1024)) KB left below 4 MiB"
 [ $LEFT -gt 0 ] || { echo "TOO BIG: remove something from the ROM (docs/STAGE3.md, ROM size)"; exit 1; }

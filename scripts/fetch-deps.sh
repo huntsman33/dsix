@@ -1,0 +1,115 @@
+#!/bin/sh
+# Fetch everything the build needs that is not in this repo, each checked against a pinned commit or checksum:
+#   1. upstream DSLinux (ipwndev/DSLinux at UPSTREAM_COMMIT) into $DSLINUX_TREE, with patches/ applied in order (git am)
+#   2. the prebuilt 2008 DSLinux toolchain (i686, gcc 4.0.4) into $THIRD_PARTY/toolchain
+#   3. the BusyBox 1.36.1 release tarball (scripts/build-busybox.sh)
+#   4. BlocksDS ndstool, built from source for the host (DSi headers; the 2008 ndstool cannot write them)
+# Usage: scripts/fetch-deps.sh [--no-patches] [--force-tree]
+#   --no-patches   stock upstream tree (for the DS-mode control build)
+#   --force-tree   delete and re-create $DSLINUX_TREE even if it has local changes (CI only: it destroys work in the tree)
+# Safe to repeat: finished steps are skipped.
+set -e
+. "$(dirname "$0")/env.sh"
+cd "$DSIX_ROOT"
+
+UPSTREAM_URL=https://github.com/ipwndev/DSLinux.git
+UPSTREAM_COMMIT=74f4eda53860ca989335ad441bbf098b6dd6835b
+TOOLCHAIN_URL=https://dslinux.org/toolchain/dslinux-toolchain-2008-01-24-i686.tbz
+# DSiLinux recorded only the ends of this checksum (40e938b5...3aed). Set TOOLCHAIN_SHA256 to pin the full value.
+TOOLCHAIN_SHA256="${TOOLCHAIN_SHA256:-}"
+TOOLCHAIN_SHA256_HEAD=40e938b5
+TOOLCHAIN_SHA256_TAIL=3aed
+BUSYBOX_URL=https://busybox.net/downloads/busybox-1.36.1.tar.bz2
+BUSYBOX_SHA256=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
+NDSTOOL_URL=https://github.com/blocksds/ndstool.git
+NDSTOOL_REF="${NDSTOOL_REF:-master}"
+
+PATCHES=yes; FORCE=no
+for a in "$@"; do
+	case "$a" in
+	--no-patches) PATCHES=no ;;
+	--force-tree) FORCE=yes ;;
+	*) echo "unknown option $a"; exit 1 ;;
+	esac
+done
+
+mkdir -p "$THIRD_PARTY"
+
+fetch() {	# url output
+	[ -s "$2" ] && return 0
+	echo "downloading $1"
+	curl -fL --retry 4 --retry-delay 5 -o "$2.part" "$1"
+	mv "$2.part" "$2"
+}
+
+# --- 1. upstream tree + patches -------------------------------------------------------------------------------------------
+if [ "$PATCHES" = yes ]; then
+	WANT=$(cat patches/*.patch | sha256sum | cut -c1-16)
+else
+	WANT=stock
+fi
+STAMP="$DSLINUX_TREE/.dsix-tree"
+if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$UPSTREAM_COMMIT $WANT" ]; then
+	echo "tree up to date: $DSLINUX_TREE ($WANT)"
+else
+	if [ -d "$DSLINUX_TREE" ]; then
+		if [ "$FORCE" != yes ]; then
+			echo "$DSLINUX_TREE exists but does not match patches/ (stamp: $(cat "$STAMP" 2>/dev/null || echo none))."
+			echo "Export your work in it first (git format-patch), then re-run with --force-tree to rebuild it."
+			exit 1
+		fi
+		rm -rf "$DSLINUX_TREE"
+	fi
+	echo "fetching upstream DSLinux $UPSTREAM_COMMIT"
+	git init -q "$DSLINUX_TREE"
+	git -C "$DSLINUX_TREE" fetch -q --depth 1 "$UPSTREAM_URL" "$UPSTREAM_COMMIT"
+	git -C "$DSLINUX_TREE" checkout -q -b upstream FETCH_HEAD
+	if [ "$PATCHES" = yes ]; then
+		echo "applying $(ls patches/*.patch | wc -l) patches"
+		git -C "$DSLINUX_TREE" checkout -q -b dsi
+		git -C "$DSLINUX_TREE" -c user.name=dsix -c user.email=dsix@invalid am -q --keep-cr "$DSIX_ROOT"/patches/*.patch
+	fi
+	echo "$UPSTREAM_COMMIT $WANT" > "$STAMP"
+	# the stamp must not be packaged or committed
+	echo ".dsix-tree" >> "$DSLINUX_TREE/.git/info/exclude"
+fi
+
+# --- 2. toolchain ---------------------------------------------------------------------------------------------------------
+TC_TBZ="$THIRD_PARTY/dslinux-toolchain-2008-01-24-i686.tbz"
+fetch "$TOOLCHAIN_URL" "$TC_TBZ"
+SUM=$(sha256sum "$TC_TBZ" | cut -d' ' -f1)
+echo "toolchain sha256 $SUM"
+if [ -n "$TOOLCHAIN_SHA256" ]; then
+	[ "$SUM" = "$TOOLCHAIN_SHA256" ] || { echo "toolchain checksum mismatch (want $TOOLCHAIN_SHA256)"; exit 1; }
+else
+	case "$SUM" in
+	$TOOLCHAIN_SHA256_HEAD*$TOOLCHAIN_SHA256_TAIL) ;;
+	*) echo "toolchain checksum does not match the recorded ends $TOOLCHAIN_SHA256_HEAD...$TOOLCHAIN_SHA256_TAIL"; exit 1 ;;
+	esac
+fi
+if [ -z "$(find "$THIRD_PARTY/toolchain" -path '*/bin/arm-linux-elf-gcc' 2>/dev/null | head -1)" ]; then
+	mkdir -p "$THIRD_PARTY/toolchain"
+	tar -xjf "$TC_TBZ" -C "$THIRD_PARTY/toolchain"
+fi
+TC=$(find "$THIRD_PARTY/toolchain" -path '*/bin/arm-linux-elf-gcc' | head -1)
+echo "toolchain: $(dirname "$(dirname "$TC")")"
+
+# --- 3. BusyBox -----------------------------------------------------------------------------------------------------------
+fetch "$BUSYBOX_URL" "$BUSYBOX_TAR"
+[ "$(sha256sum "$BUSYBOX_TAR" | cut -d' ' -f1)" = "$BUSYBOX_SHA256" ] || { echo "BusyBox checksum mismatch"; exit 1; }
+echo "busybox: $BUSYBOX_TAR (checksum ok)"
+
+# --- 4. ndstool -----------------------------------------------------------------------------------------------------------
+if [ ! -x "$NDSTOOL" ]; then
+	D="$THIRD_PARTY/ndstool-src"
+	rm -rf "$D"
+	git clone -q "$NDSTOOL_URL" "$D"
+	git -C "$D" checkout -q "$NDSTOOL_REF"
+	echo "ndstool source: $(git -C "$D" rev-parse HEAD)"
+	make -C "$D" -j"$(nproc)" > "$THIRD_PARTY/ndstool-build.log" 2>&1 || { tail -30 "$THIRD_PARTY/ndstool-build.log"; exit 1; }
+	BIN=$(find "$D" -type f -name ndstool -perm -u+x | head -1)
+	[ -n "$BIN" ] || { echo "ndstool binary not found after the build"; exit 1; }
+	mkdir -p "$(dirname "$NDSTOOL")"
+	cp "$BIN" "$NDSTOOL"
+fi
+echo "ndstool: $NDSTOOL"

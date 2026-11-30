@@ -1,14 +1,15 @@
 #!/bin/sh
 # A current BusyBox (1.36.1) for the DSi, with the hush shell (docs/BUSYBOX-HUSH-PLAN.md). The source is the release tarball in
-# DSLinuxDSi-third-party/busybox-1.36.1-dl/ (checked against busybox.net's SHA-256), unpacked into out/bb/; nothing of it goes into
+# $BUSYBOX_TAR, fetched by scripts/fetch-deps.sh (checked against busybox.net's SHA-256), unpacked into out/bb/; nothing of it goes into
 # the DSLinux tree. Built in the Wheezy container with the 2008 toolchain (uClibc, gcc 4.0.4) as a NOMMU flat binary, the same compiler
 # options as scripts/build-tools.sh. The applets are chosen in scripts/busybox.config (a fragment applied to allnoconfig).
 # Output: out/bb/busybox (flat binary) and out/bb/busybox.links (the applet names).
 # Usage: scripts/build-busybox.sh [clean]
 set -e
-cd "$(dirname "$0")/.."
+. "$(dirname "$0")/env.sh"
+cd "$DSIX_ROOT"
 V=busybox-1.36.1
-TAR=../DSLinuxDSi-third-party/$V-dl/$V.tar.bz2
+TAR=$BUSYBOX_TAR
 SUM=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
 [ "$(sha256sum $TAR | cut -d' ' -f1)" = "$SUM" ] || { echo "checksum of $TAR does not match"; exit 1; }
 mkdir -p out/bb

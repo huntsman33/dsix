@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stage 1: unmodified DSLinux (Nintendo/DLDI build) in the Wheezy container. Output: work/dslinux/images/
-# Prerequisites: docker image `dslinux-wheezy` (docker build -t dslinux-wheezy scripts/), toolchain extracted under
-# ~/Documents/Claude/DSLinuxDSi-third-party/toolchain/extracted/, upstream clone at work/dslinux.
+# Prerequisites: docker image `dslinux-wheezy` (docker build -t dslinux-wheezy scripts/) and scripts/fetch-deps.sh --no-patches
+# (stock upstream tree in $DSLINUX_TREE, toolchain in work/third_party).
 set -e
 cd "$(dirname "$0")/.."
 scripts/prepare-tree.sh
