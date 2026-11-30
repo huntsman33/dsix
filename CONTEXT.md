@@ -23,23 +23,32 @@ Research notes behind [PLAN.md](PLAN.md), gathered 2026-11-30. Each finding says
 | [profi200/dsi_sdmmc](https://github.com/profi200/dsi_sdmmc) | MIT DSi SD/MMC driver for devkitPro. | Basis of DSiLinux's ARM7 SD code. |
 | BlocksDS (libnds, dswifi, ndstool) | Modern DS/DSi homebrew SDK. | Source of DSi touch, mic, camera and Atheros Wi-Fi knowledge, and the `ndstool` that writes DSi headers. |
 
-**What this means:** forking DSLinux is clearly right, and a clean-room port isn't needed. **Decision (Jack, 2026-11-30):
-reuse DSiLinux's patches with credit**, ported one at a time in the phase that needs them. Its first patches line up with our phases:
+**What this means:** a clean-room port isn't needed. **Decision (Jack, 2026-11-30): dsix is a fork of DSiLinux**, imported
+with its full history (213 commits, last 2026-11-19), so the patches and their authorship are kept. DSiLinux's own docs
+(`docs/DSI-NOTES.md`, `docs/STAGE3.md`, `docs/ROADMAP.md`) are the detailed reference. The main patch groups are:
 
-| DSiLinux patch | Our phase |
+| DSiLinux patch | Area |
 |---|---|
-| `0001` CONFIG_NDS_DSI, 16 MB main RAM | 2 |
-| `0002`, `0003`, `0009`, `0010` DSi internal SD via the ARM7 | 3 |
-| `0006`-`0008` DSi-mode touchscreen via the codec | 2 |
-| `0012`, `0024` card confined to two files, ext2 root image | 3 |
-| `0004`, `0023` boot self-test | 3 |
-| `0025`-`0028` power-off over I2C | 3 |
-| `0005`, `0103`, `0113`, `0115`, `0119` Wi-Fi (DS chip, Atheros, WPA2) | 4 |
-| `0029` onward: desktop, apps, games | out of scope |
+| `0001` CONFIG_NDS_DSI, 16 MB main RAM | 16 MB DSi-mode RAM |
+| `0002`, `0003`, `0009`, `0010` DSi internal SD via the ARM7 | internal SD |
+| `0006`-`0008` DSi-mode touchscreen via the codec | touch |
+| `0012`, `0024` card confined to two files, ext2 root image | storage safety |
+| `0004`, `0023` boot self-test | diagnostics |
+| `0025`-`0028` power-off over I2C | power |
+| `0005`, `0103`, `0113`, `0115`, `0119` Wi-Fi (DS chip, Atheros, WPA2) | Wi-Fi |
+| `0029` onward: desktop, apps, games | desktop and apps (kept) |
 
-Credit any reused patch in its commit message and in `CREDITS.md`. Kernel patches must stay GPL-2.0, because the
-kernel is GPL-2.0-only. This repo's LICENSE file is GPL-3.0, which is fine for our own scripts and tools, so it
-should say that `patches/` are GPL-2.0.
+**Licensing:** kernel patches must stay GPL-2.0, because the kernel is GPL-2.0-only. DSiLinux's README states its patches
+are GPL-2.0, but the repo has **no LICENSE file**, so its scripts and docs have no stated licence. dsix's own LICENSE is
+GPL-3.0 and applies to new dsix scripts and tools only. Asking the DSiLinux author to add a licence would settle it.
+
+**DSiLinux's own roadmap already lists `dspkg`** ("after BusyBox: `wget` with HTTPS makes it possible") and a "new kernel and
+modern compiler" ("months of work").
+
+**Known gaps from its roadmap (2026-11-19):** Atheros Wi-Fi at about 17 KB/s (SDIO bus 1-bit, CMD52 one byte per command),
+about 30 to 50 s to join, WPA2 built but never joined a network, no rejoin after a drop, deep sleep switches the console off
+(pinned), and microphone noise. It was tested only on a **DSi XL** (Wi-Fi board DWM-W024).
+The 4 MiB ROM ceiling is already tight, so most programs live in `ROOTFS.IMG`.
 
 ## 3. Build environment (reported by DSiLinux, matches the DSLinux wiki)
 
@@ -53,18 +62,20 @@ should say that `patches/` are GPL-2.0.
   every file the same mtime, so autotools tries to regenerate (`aclocal-1.4 is needed`). The fix is to set increasing
   mtimes on sources, then generated files.
 - Shallow clone of upstream: `--depth 1` works (verified).
+- DSiLinux's scripts hardcode the author's paths: `~/Documents/Claude/DSLinuxDSi-third-party/`, `/opt/wonderful/thirdparty/blocksds/...`
+  and a Flatpak melonDS (6 occurrences in `scripts/*.sh`). Phase 0 replaces them.
 - DSi-header repack needs BlocksDS `ndstool` (`-uc 3 -p 1`) and an ARM9 ELF with a dummy "DSi" `PT_LOAD` segment
   (flag `0x100000`) at `0x02400000`. The 2008 `ndstool` can't write DSi headers.
 
 ## 4. melonDS
 
 - **DS mode needs no dumps:** FreeBIOS, generated firmware, direct boot. Unmodified DSLinux reached the init prompt
-  this way (reported by DSiLinux Stage 1). This is Phase 1's target.
+  this way (reported by DSiLinux Stage 1). This is Phase 1 step 1 (a stock DS-mode build, as a sanity check).
 - DS mode gives 4 MB RAM, and DSLinux warns "Extra RAM NOT detected! You may experience crashes". Whether melonDS
   emulates the Slot-2 Memory Expansion Pak is **unverified**.
 - The userland goes on a FAT **image** in DLDI image mode. **DLDI folder mode fails** with
   `FAT: bogus logical sector size 65535`. The whole-disk `/dev/dldi` mounts, but `/dev/dldi1` fails.
-- **DSi mode needs Jack's own BIOS, firmware and NAND dumps**, so it is only possible after Phase 2 step 1.
+- **DSi mode needs Jack's own BIOS, firmware and NAND dumps**, so it is only possible after Phase 1 step 2 (console preparation).
   melonDS opens `nand.bin` read-write on every DSi start, so keep a separate copy for testing.
 
 ## 5. DSi hardware facts that shape the design
@@ -93,18 +104,30 @@ should say that `patches/` are GPL-2.0.
   works with DSLinux's old driver after fixes. The Atheros AR6013 (WPA2) sits on SDIO at `0x04004A00` and needs
   Nintendo's firmware from the owner's NAND dump (title `0003000f/484e4341`), which must never be redistributed.
 
-## 6. Console preparation (Phase 2) and safety
+## 6. Modern kernel: what mainline supports (checked 2026-11-30 against torvalds/linux master, 7.4-rc5)
+
+- `arch/arm/mm/Kconfig` still has `CPU_ARM946E` (`depends on !MMU`, CPU_32v5, CP15 MPU) and `CPU_ARM940T`. **Verified.**
+- `fs/Kconfig.binfmt` still has `BINFMT_FLAT` (uClinux flat binaries) and `BINFMT_ELF_FDPIC` (which allows ARM). **Verified.**
+- `arch/arm/Kconfig`: `ARM_SINGLE_ARMV7M` is `def_bool !MMU`, so a no-MMU ARM kernel today means Cortex-M. Nothing selects
+  `CPU_ARM946E`, and there is no Nintendo DS platform. **Verified.**
+- So a modern DSi kernel needs a new out-of-tree platform, Kconfig changes to allow a no-MMU ARMv5 platform, and every
+  `mach-nds` driver rewritten for modern APIs. No-MMU support for anything except Cortex-M is also at risk of further removal
+  upstream (there was a 2025 Linux Plumbers BoF on 32-bit and no-MMU Linux). That is why the kernel upgrade is the last phase
+  and starts with a time-boxed spike.
+- Size check needed: a modern no-MMU kernel plus initramfs must fit the 4 MiB DSi-mode ROM ceiling (or load the rest from SD).
+
+## 7. Console preparation (Phase 1) and safety
 
 - The authoritative guide is **dsi.cfw.guide**. Order: NAND backup, then exploit (Memory Pit through the Camera app,
   depending on firmware version), then Unlaunch, then TWiLight Menu++.
 - **Unlaunch is the only NAND write in the project** and the only real brick risk. Jack does it by hand, following the guide.
-- Linux never writes the NAND. The SD driver is confined to dsix's own files (PLAN.md Phase 3).
+- Linux never writes the NAND. The ARM7 SD driver refuses every sector outside `sd:/linux/ROOTFS.IMG` and `sd:/linux/DSILOG.TXT` (DSiLinux patch `0012`), and it never mounts the card as writable FAT.
 - Never commit BIOS, firmware or NAND dumps, or Nintendo's Wi-Fi firmware. `.gitignore` blocks the usual names.
 
-## 7. Sources
+## 8. Sources
 
 - DSLinux mirror: https://github.com/ipwndev/DSLinux
-- DSiLinux: https://github.com/TeamHarrisCali/DSiLinux (README, `docs/FEASIBILITY.md`, `docs/STAGE1.md`,
+- DSiLinux (forked into this repo): https://github.com/TeamHarrisCali/DSiLinux (README, `docs/FEASIBILITY.md`, `docs/STAGE1.md`,
   `docs/STAGE2.md`, `docs/DSI-NOTES.md`, `docs/ROADMAP.md`, `scripts/Dockerfile`, `scripts/make-dsimode.sh`, `scripts/dsi-elf.sh`)
 - keiichicom fork: https://github.com/keiichicom/dslinux
 - DSLinux in 2024 (DS-mode Wi-Fi limits, toolchain needs i386): https://amihart.medium.com/dslinux-in-2024-7055fcd7dd5b
@@ -112,4 +135,5 @@ should say that `patches/` are GPL-2.0.
 - profi200 SD driver: https://github.com/profi200/dsi_sdmmc
 - BlocksDS: https://blocksds.skylyrac.net/
 - GBATEK hardware reference: https://problemkaputt.de/gbatek.txt
+- Mainline Linux Kconfig files: https://github.com/torvalds/linux (`arch/arm/Kconfig`, `arch/arm/mm/Kconfig`, `fs/Kconfig.binfmt`)
 - Original brief: `dsi-homebrew-uclinux-llm-prompt.pdf` in the project files

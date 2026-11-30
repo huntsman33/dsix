@@ -2,126 +2,113 @@
 
 Last updated 2026-11-30. Owner: Jack (deploys and tests). Claude writes the code.
 
-**Goal:** a homebrew, MMU-less Linux for the Nintendo DSi. The first milestone is a Linux terminal that boots in
-melonDS with basic BusyBox commands. Later phases add the real console, persistent storage, Wi-Fi and the `dspkg`
-package manager. The micro LLM from the original brief is a separate future project and is not in this plan.
+**Goal:** a homebrew, MMU-less Linux for the Nintendo DSi with a Wi-Fi package manager (`dspkg`), on a modern kernel.
+The first milestone is a Linux terminal booting in melonDS. The micro LLM from the original brief is a separate future
+project and is not in this plan.
 
-**Approach (decided 2026-11-30):** fork [DSLinux](https://github.com/ipwndev/DSLinux) (uClinux 2.6.14 for the DS)
-and build on it, **porting [DSiLinux](https://github.com/TeamHarrisCali/DSiLinux)'s GPL-2.0 DSi patches step by step,
-with credit**, instead of rewriting them. Each reused patch is applied, built and tested on its own, in the phase that
-needs it. If the old tree proves more trouble than it's worth, fall back to a clean-room port (see "Fallback" below). Background
-and evidence for every choice here is in [CONTEXT.md](CONTEXT.md). Rules for parallel agent work are in [AGENTS.md](AGENTS.md).
+**Approach (decided 2026-11-30):** dsix is a **fork of [DSiLinux](https://github.com/TeamHarrisCali/DSiLinux)**, imported with
+its full history. DSiLinux is DSLinux (uClinux 2.6.14) ported to DSi mode as 161 patches plus build scripts. It already
+reports 16 MB RAM, SD, touch, sound, cameras and Wi-Fi working on a real DSi XL. We make it build reproducibly, boot and
+debug it on Jack's hardware, add `dspkg`, then modernise the toolchain and the kernel. Background and evidence are in
+[CONTEXT.md](CONTEXT.md), and the rules for parallel agent work are in [AGENTS.md](AGENTS.md).
 
-**Ordering rule:** phases run in order, and each one ends with a test on Jack's side before the next starts.
-The core (Phases 0 to 3) is built **sequentially** by one lead agent. The riskiest, non-essential work (Wi-Fi,
-`dspkg`) comes last. Low-risk side tasks are only handed to parallel subagents after Phase 1 passes (see AGENTS.md).
+**Ordering rule:** phases run in order, and each ends with a test on Jack's side. The core (Phases 0 to 2) is built
+**sequentially** by one lead agent. The riskiest work, the toolchain and kernel upgrades, comes last, after `dspkg`. The
+2.6.14 system stays as the working baseline until a modern kernel beats it.
 
 ---
 
-## Phase 0: Repo and reproducible build
+## Phase 0: Fork and reproducible build
 
-**Why first:** the 2008 toolchain only runs on 32-bit Linux, and Jack's machine is Windows + VS Code. Every
-later phase depends on a build anyone can run with one command.
+DSiLinux's scripts assume one person's PC (`~/Documents/Claude/...`, a local BlocksDS install, a Flatpak melonDS) and keep the
+DSLinux tree as a git-ignored clone. dsix needs a build anyone can run.
 
-Work:
-1. Add upstream DSLinux as a pinned git submodule at `third_party/dslinux` (commit `74f4eda53`, the last commit
-   of the `ipwndev/DSLinux` mirror). Our changes live as an ordered patch series in `patches/`, applied with `git am`.
-   That keeps the 1 GB upstream tree out of our history and makes every change reviewable.
-2. `docker/Dockerfile`: Debian Wheezy i386 build host (packages from archive.debian.org) plus the prebuilt
-   `dslinux-toolchain-2008-01-24-i686.tbz`.
-3. `scripts/`: `fetch-toolchain.sh` (download + SHA-256 check), `prepare-tree.sh` (apply patches, restore the empty
-   directories the git mirror drops, fix autotools timestamps), `build.sh` (configure the product, `make`, collect outputs).
-4. GitHub Actions workflow `.github/workflows/build.yml`: builds on every push, caches the toolchain and Docker image,
-   and uploads the `.nds` and userland files as an artifact Jack can download. **GitHub Actions is the build machine.**
-   The cloud sandbox Claude works in cannot reach dslinux.org, and Jack doesn't need a Linux PC.
-5. `.gitignore` that blocks console dumps (BIOS, NAND, firmware) so they can never be committed.
+1. ✓ Import DSiLinux (history kept) into dsix and add PLAN/CONTEXT/AGENTS.
+2. Pin upstream: `scripts/fetch-upstream.sh` shallow-clones `ipwndev/DSLinux` at `74f4eda53` into `work/dslinux`, then applies
+   `patches/` in order with `git am`.
+3. Make the third-party inputs fetchable and checksummed: the 2008 toolchain (`dslinux-toolchain-2008-01-24-i686.tbz`) and
+   BlocksDS `ndstool` for the DSi header. Replace every hardcoded path with variables that default to `work/third_party/`.
+4. GitHub Actions `.github/workflows/build.yml`: builds the Wheezy i386 Docker image, runs `scripts/build-dsi.sh` and the DSi
+   repack, then uploads as an artifact the DSi-mode ROM, a stock DS-mode ROM, `ROOTFS.IMG` and the build log.
+   GitHub Actions is the build machine (dslinux.org is blocked from Claude's sandbox, and Jack has no Linux PC).
+   It caches the toolchain and keeps a copy as a release asset in case dslinux.org disappears.
+5. A `scripts/release.sh` mode for CI (no card copy) alongside the existing local mode.
 
-**Done when:** a push to the branch produces a green build with `dslinux.nds` attached, and a fresh clone
-reproduces it with `scripts/build.sh` inside Docker (Linux or WSL2).
+**Done when:** a push produces a green CI run whose artifact holds `dsix-dsi.nds`, the stock DS-mode ROM and `ROOTFS.IMG`, and the
+ROM matches a local Docker build byte for byte (or the differences are explained).
 
-Risk: low. The same recipe was proven in Nov 2026 by the DSiLinux project (CONTEXT.md §3).
-The toolchain host (dslinux.org) is a single point of failure, so CI caches it and we keep a copy as a release asset.
+Risk: low to medium. The recipe is proven, but it has never run outside the original author's PC.
 
-## Phase 1: Linux terminal in melonDS (first milestone)
+## Phase 1: First boot (emulator, then console)
 
-**Target:** melonDS in **DS mode**. It needs no console dumps (FreeBIOS, generated firmware, direct boot), so it
-works today on a stock console owner's PC.
+1. **melonDS DS mode, no dumps (sanity check).** Boot a stock DS-mode ROM (built from unpatched upstream in the same container) in melonDS with FreeBIOS, so the
+   build is proven before anything DSi-specific. Expect a shell with 4 MB RAM.
+   The DSi-mode ROM **cannot** run in DS mode: it needs 16 MB and faults without it.
+2. **Console preparation (Jack, guide by Claude: `docs/CONSOLE-SETUP.md`).** Following dsi.cfw.guide: NAND backup first, then the
+   exploit for the firmware version, then Unlaunch and TWiLight Menu++ on the 16 GB card. **Unlaunch is the only step in the
+   project that writes the NAND and can brick the console**, so it's done by hand, and the backup is not optional.
+3. **Dumps for melonDS DSi mode.** With dumpTool, Jack dumps his BIOS, firmware and NAND. They stay on his PC and never go in the
+   repo. melonDS writes `nand.bin` on every start, so it gets its own copy.
+4. **melonDS DSi mode:** the DSi-mode ROM with `ROOTFS.IMG` on an emulated SD image. Run the smoke tests in `docs/TESTING.md`.
+5. **Real DSi:** copy `sd:/linux/ROOTFS.IMG`, `sd:/linux/DSILOG.TXT` and the ROM to the card and start it from TWiLight
+   Menu++. Run the boot self-test (RAM, SD, CLK, CONF, ROOT all PASS) and the smoke tests.
 
-Work:
-1. Build the stock DSLinux "Nintendo/DLDI" product from Phase 0 with a dsix boot banner and version string
-   (first patch in the series).
-2. `scripts/make-sd-image.sh`: build a FAT32 image holding the `linux/` userland, for melonDS's DLDI "image"
-   mode. Folder mode is known not to work with this build.
-3. `emulator/melonDS-ds.toml` plus `docs/TESTING.md`: exact melonDS settings and steps for Windows.
-4. Smoke-test checklist for Jack: boot log, `#` prompt, on-screen keyboard typing, `ls /`, `cat /proc/meminfo`,
-   `ps`, `vi`, `dmesg`, and the d-pad/A/B keys.
-5. Check whether melonDS can emulate the Slot-2 Memory Expansion Pak. Without it DS mode has only 4 MB and prints
-   "Extra RAM NOT detected". The shell still boots, but larger programs may crash. If melonDS supports the pak,
-   enable it in the config.
+**Done when (milestone 1):** a working terminal in melonDS. **Done when (phase):** the self-test passes on Jack's console.
 
-**Done when:** Jack boots `dsix.nds` in melonDS and runs the smoke-test checklist at a working shell prompt.
+## Phase 2: Debug and fill gaps on Jack's console
 
-Risk: low. Unmodified DSLinux has been shown to reach the shell in melonDS DS mode (CONTEXT.md §3).
+DSiLinux was tested on a DSi XL. Jack's console may be a regular DSi, which has a different Wi-Fi board and possibly different
+touch calibration.
 
-## Phase 2: DSi mode, 16 MB, and the real console
+1. Triage what fails on Jack's hardware, from `DSILOG.TXT` and photos, fixing one build per test cycle.
+2. Close the open items from DSiLinux's roadmap that matter for a package manager:
+   - **Wi-Fi speed:** about 17 KB/s today (SDIO bus 1-bit, one byte per command). Move to a 4-bit bus and CMD53 block transfers.
+   - **Wi-Fi connect time:** about 30 to 50 s today.
+   - **WPA2:** built, but it has never joined a network. Test on a WPA2 phone hotspot.
+   - **Rejoin after a dropped connection.**
+3. Make the "risky features off by default" switches explicit in one config file.
 
-Sequential steps, each tested before the next:
+**Done when:** Wi-Fi joins Jack's network (or a hotspot) at every boot, and a 1 MB `wget` takes seconds, not minutes.
 
-1. **Console preparation (Jack, using a written guide from Claude).** Follow the community guide at
-   dsi.cfw.guide: NAND backup first (kept safe on the PC), then the Memory Pit exploit, Unlaunch and TWiLight Menu++
-   on the 16 GB card. `docs/CONSOLE-SETUP.md` will tie each step to that guide, never replace it.
-   Unlaunch writes to the console's NAND: **it is the only step in the whole project that can brick the DSi**,
-   so the backup is not optional and Claude never automates it.
-2. **Emulator DSi mode.** With the console prepared, Jack can dump his own DSi BIOS, firmware and NAND for melonDS
-   DSi mode. These dumps stay on Jack's PC and never enter the repo.
-3. **DSi header.** Repack the ROM with BlocksDS `ndstool` so the header says DSi (unit code 3, app flags bit 0),
-   with the dummy ARM9i segment the loader needs. Without it the loader starts DS mode: 4 MB of mirrored RAM and a
-   locked SD controller.
-4. **16 MB RAM.** Kernel option `CONFIG_NDS_DSI`: MPU main-RAM region 16 MB, DTCM moved to `0x02FF0000`,
-   `DRAM_SIZE 0x00FF0000`. Verify with `grep MemTotal /proc/meminfo` (expect about 12 to 14 MB) and a memory
-   stress test, because mirrored 4 MB RAM once faked a "16 MB works" result.
-5. **DSi-mode touch.** The touchscreen is read through the codec in DSi mode, so the ARM7 touch path changes.
-6. **Real hardware.** Jack starts `dsix.nds` from TWiLight Menu++ and runs the Phase 1 checklist plus the RAM check.
+## Phase 3: `dspkg`, the package manager (the focus)
 
-**Done when:** the DSi-mode ROM reaches a shell on the real console, with about 12+ MB of usable RAM and working touch input.
+1. **Spec** `docs/DSPKG.md`: a plain-text index (name, version, size, SHA-256, depends), a `.tar.gz` package layout, a per-package
+   file manifest for clean removal, and `/var/lib/dspkg` for state. Commands: `update`, `list`, `search`, `install`, `remove`, `upgrade`.
+2. **Host side:** a small Python 3 server plus `dspkg-build` (pack a folder into a package and regenerate the index). It runs on
+   Jack's PC over plain HTTP on the local network.
+3. **Client:** a BusyBox `hush` script (`wget`, `tar`, `sha256sum`). It installs into `ROOTFS.IMG` only (`/usr/local`, `/opt`)
+   and refuses packages that don't fit in free RAM or disk. Binaries are flat (`-elf2flt="-r"`).
+4. **First packages:** the userland that DSiLinux moved out of the ROM (games, DOOM, tools), repackaged, so the 4 MiB ROM can shrink.
+5. Optional: HTTPS once BusyBox `wget` with TLS is shown to fit in memory, with plain HTTP kept for the local network.
 
-Risk: medium. The ROM layout has a **4 MiB ceiling** for kernel + built-in filesystem in DSi mode
-(ARM9i section at `0x02400000`), so the built-in programs must stay minimal from here on.
+**Done when:** on the console, `dspkg update && dspkg install hello && hello` works, and `dspkg remove hello` leaves no files behind.
 
-## Phase 3: SD card and persistent storage
+## Phase 4 (risky): modern toolchain for userland
 
-1. **ARM7 SD driver** for the DSi's internal slot (TMIO controller at `0x04004800`), based on profi200's MIT
-   `dsi_sdmmc`, behind DSLinux's existing block-device interface. Read-only first.
-2. **Card safety rule (non-negotiable):** the card is never mounted as writable FAT. At boot the ARM7 parses the
-   FAT32 itself, records the sector ranges of `sd:/dsix/ROOTFS.IMG` and `sd:/dsix/DSIX.LOG`, and refuses every
-   access outside them, including raw access by root. A driver bug can then only damage our own image file, never
-   TWiLight, Unlaunch's files or Jack's other data.
-3. **Root filesystem:** a fixed-size ext2 image (`ROOTFS.IMG`, 256 to 512 MiB) built on the PC by
-   `scripts/make-rootimg.sh`, holding `/etc`, `/usr`, `/home`. Programs on it are flat binaries linked with `-r`
-   (load to RAM). ext2 gets no clean unmount on a freeze, so ship `scripts/rootfs-check.sh` (e2fsck) for the PC.
-4. **Boot self-test** printed on screen: RAM, SD, clock, config, root mount, each PASS/FAIL.
-5. **Logging without a cable:** `DSIX.LOG` collects dmesg and boot logs so Jack can send a log after any failure.
-6. **Clean power-off** through the DSi power chip over I2C.
+The 2008 gcc 4.0.4 can't build most modern software, which limits what packages can exist.
 
-**Done when:** files written on the console survive a reboot, the self-test passes on hardware, and
-`rootfs-check.sh` reports a clean image after a normal power-off.
+1. Build a modern cross toolchain (current GCC + binutils + uClibc-ng + elf2flt) for ARMv5TE, no-MMU, flat binaries, in Docker and CI.
+2. Prove ABI compatibility with the 2.6.14 kernel: syscalls, the flat-binary loader version, and the stack and relocation formats.
+3. Rebuild BusyBox and a few packages with it, and ship them through `dspkg`.
 
-Risk: medium to high. This is the first code that touches the card, so the first builds are read-only, and Jack
-tests on a backed-up card.
+**Done when:** a package built with the modern toolchain runs on the console under the existing kernel.
 
-## Phase 4 (riskiest, non-essential): Wi-Fi and `dspkg`
+## Phase 5 (riskiest, last): modern kernel
 
-4a. **Wi-Fi via the DS-compatible chip:** open or WEP networks, 802.11b, 1 to 2 Mbit/s. DSLinux's original driver
-    works on DSi hardware after known fixes (the LED write, channel tuning, rate list, TX start). Test against a
-    phone hotspot or a dedicated open access point with MAC filtering.
-4b. **`dspkg`:** a BusyBox-shell package manager. It fetches a plain-HTTP index and `.tar.gz` packages of
-    ARMv5 flat binaries from a small Python server on Jack's PC, verifies SHA-256, and unpacks into the ext2 root.
-    Spec first (`docs/DSPKG.md`): index format, package layout, install/remove/list, a file manifest per package
-    for clean removal. Network access stays on the local network only, and TLS is deliberately left out.
-4c. **Stretch: the DSi's own Atheros chip (WPA2, 802.11g).** Firmware upload, WMI, WPA2-PSK. Needs Nintendo's
-    Wi-Fi firmware from Jack's own NAND dump, which is never redistributed. Only start this if 4a and 4b are solid.
+**What we checked (CONTEXT.md §6):** mainline Linux (7.4-rc5) still contains ARM946E-S CPU support (`CPU_ARM946E`, no-MMU, MPU),
+flat binaries and ARM FDPIC. But on 32-bit ARM, a no-MMU build today means Cortex-M only (`ARM_SINGLE_ARMV7M`). There is no
+Nintendo DS platform, and nothing in mainline can currently select an ARM946E platform. So this is a real port, not a rebase.
 
-**Done when:** on the console, `dspkg update && dspkg install hello` fetches and runs a package from the PC.
+1. **Spike (time-boxed, about a week of work):** an out-of-tree `mach-nds` on the current LTS kernel, with Kconfig changes that
+   allow a no-MMU ARMv5 platform, booting to a "hello" initramfs on the top-screen console in melonDS DSi mode. Measure kernel size
+   against the 4 MiB ROM ceiling and RAM use against 16 MB.
+2. If the spike passes, port the drivers one at a time to modern interfaces: ARM9/ARM7 FIFO, framebuffer (DRM or fbdev),
+   input/touch, the SD block device (keeping the two-file confinement), sound (ALSA), and Wi-Fi last. The ARM7 program stays
+   mostly as it is, because it is not Linux code.
+3. Run the 2.6.14 and modern builds side by side until the modern one passes every Phase 1 to 3 test.
+
+**Done when:** the modern-kernel build passes the Phase 1 self-test and `dspkg install` on the console. If the spike fails,
+the kernel stays at 2.6.14 with the modern userland from Phase 4, and Jack decides whether to continue.
 
 ---
 
@@ -129,25 +116,18 @@ tests on a backed-up card.
 
 1. Claude pushes to the working branch, and CI builds it.
 2. Claude posts what changed, what to test, and the expected result for each check.
-3. Jack downloads the CI artifact, tests it (melonDS first, then hardware from Phase 2), and reports back:
-   pass/fail, photos, or `DSIX.LOG`.
-4. One build per test cycle. Risky features are off by default and turned on behind a config switch.
-
-## Fallback: clean-room port
-
-Trigger: Phase 0 or 1 stalls for more than about a week on toolchain or tree rot that can't be fixed.
-Then: a minimal new kernel port (current Linux supports no-MMU ARMv5 in principle, but has no Nintendo DS platform)
-or a small custom kernel built with BlocksDS. DSLinux and DSiLinux are used as hardware references only.
-Jack decides before any switch.
+3. Jack downloads the CI artifact, tests it (melonDS first, then the console), and reports pass/fail with photos or `DSILOG.TXT`.
+4. One build per test cycle. Risky features are off by default.
 
 ## Out of scope (for now)
 
-- The micro LLM (<1 MB, fixed-point) from the original brief: a future project. It needs Phase 3 storage first.
-- A second 128 GB card: the DSi has one SD slot, and we use only the 16 GB FAT32 card.
-- Writing anything to the DSi NAND from Linux: never.
-- A graphical desktop, sound, cameras: possible later (DSiLinux has them), but not part of the core.
+- The micro LLM from the original brief.
+- A second SD card (the DSi has one slot, and we use the 16 GB card only).
+- Writing anything to the NAND from Linux: never.
 
 ## Open questions
 
-1. Does melonDS emulate the Memory Expansion Pak in DS mode? To be checked in Phase 1.
-2. What is the DSi's system firmware version? It decides which exploit the console guide uses in Phase 2.
+1. Is Jack's console a DSi or a DSi XL? It decides which Wi-Fi board we expect.
+2. What is the DSi's system firmware version (System Settings, page 1)? It decides the exploit in Phase 1.
+3. DSiLinux has no LICENSE file. Its patches are stated as GPL-2.0, but the scripts and docs have no stated licence. Jack could
+   ask the author to add one (a GitHub issue on TeamHarrisCali/DSiLinux).

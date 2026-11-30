@@ -1,20 +1,23 @@
-# Console dumps and Nintendo files must never be committed (see AGENTS.md)
-nand*.bin
-*nand*.bin
-bios7*.bin
-bios9*.bin
-biosdsi*.bin
-firmware*.bin
+# Never commit console dumps, emulator state or Nintendo files (see AGENTS.md)
+/dumps/
+*nand*
+*bios*
+*firmware*
 *.nand
 dsi-wifi.bin
 *.app
 title/
 ticket/
+dsisd*
+*.sav
+
+# Editable DSLinux working tree (nested clone of upstream); our changes are exported to patches/
+/work/
 
 # Build outputs and caches
 /out/
-/work/
 /images/
+*.o
 *.nds
 *.tbz
 *.log
