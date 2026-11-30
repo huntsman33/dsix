@@ -24,7 +24,7 @@ jobs:
       - name: Host packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q e2fsprogs fakeroot ncurses-bin ncurses-term dosfstools mtools
+          sudo apt-get install -y -q e2fsprogs fakeroot ncurses-bin ncurses-term dosfstools mtools fdisk
 
       - name: Cache third-party downloads
         uses: actions/cache@v4

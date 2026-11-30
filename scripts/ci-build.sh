@@ -90,5 +90,8 @@ scripts/rootfs-check.sh "$IMG"
 cp "$ROM" $A/
 cp out/dsi-mode/dslinux-dsimode-$TAG-uc2.nds $A/ 2>/dev/null || true
 cp out/logs/dsi-build.log $A/build.log
-( cd $A && sha256sum *.nds linux/* > SHA256SUMS )
+
+step "dsisd.img (SD card image for melonDS DSi mode: MBR, FAT32, the same linux/ folder)"
+scripts/make-sd-image.sh $A/dsisd.img 640 $A
+( cd $A && sha256sum *.nds linux/* dsisd.img > SHA256SUMS )
 step "done: $A"; ls -la $A $A/linux
