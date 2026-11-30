@@ -1,0 +1,20 @@
+# Console dumps and Nintendo files must never be committed (see AGENTS.md)
+nand*.bin
+*nand*.bin
+bios7*.bin
+bios9*.bin
+biosdsi*.bin
+firmware*.bin
+*.nand
+dsi-wifi.bin
+*.app
+title/
+ticket/
+
+# Build outputs and caches
+/out/
+/work/
+/images/
+*.nds
+*.tbz
+*.log
