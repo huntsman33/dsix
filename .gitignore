@@ -1,0 +1,23 @@
+# Never commit console dumps, emulator state or Nintendo files (see AGENTS.md)
+/dumps/
+*nand*
+*bios*
+*firmware*
+*.nand
+dsi-wifi.bin
+*.app
+title/
+ticket/
+dsisd*
+*.sav
+
+# Editable DSLinux working tree (nested clone of upstream); our changes are exported to patches/
+/work/
+
+# Build outputs and caches
+/out/
+/images/
+*.o
+*.nds
+*.tbz
+*.log

@@ -1,0 +1,30 @@
+From 55d6761868aeed7168b8042110dff49ca8d4d3fd Mon Sep 17 00:00:00 2001
+From: dsix <dsix@invalid>
+Date: Mon, 30 Nov 2026 08:43:18 +0000
+Subject: [PATCH] DSI: leave PIXIL out of the build
+
+PIXIL (the old PDA desktop) is unused on the DSi: the desktop is nano-X
+(dsdesk). Its viewml browser regenerates its parser with the build
+host's bison and flex at every build, and on a fresh build container
+the link fails (undefined reference to yylex). DSiLinux's cleanup plan
+already lists PIXIL for removal.
+---
+ vendors/Nintendo/DSI/config.vendor | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/vendors/Nintendo/DSI/config.vendor b/vendors/Nintendo/DSI/config.vendor
+index 73460f088..6f7c5c6c2 100644
+--- a/vendors/Nintendo/DSI/config.vendor
++++ b/vendors/Nintendo/DSI/config.vendor
+@@ -631,7 +631,7 @@ CONFIG_USER_SYSUTILS_PS=y
+ #
+ # PIXIL PDA GUI
+ #
+-CONFIG_USER_PIXIL=y
++# CONFIG_USER_PIXIL is not set
+ CONFIG_LIB_UCLIBCPP=y
+ CONFIG_LIB_LIBWWW=y
+ 
+-- 
+2.43.0
+
