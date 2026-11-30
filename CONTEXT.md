@@ -56,8 +56,13 @@ The 4 MiB ROM ceiling is already tight, so most programs live in `ROOTFS.IMG`.
   `wheezy/updates` security, `Acquire::Check-Valid-Until "false"`, and a `dist-upgrade` first.
 - Toolchain: prebuilt `https://dslinux.org/toolchain/dslinux-toolchain-2008-01-24-i686.tbz` (about 25 MB, gcc 4.0.4).
   The 64-bit build of it segfaults, and it won't build from source with gcc 4.3+.
-- **dslinux.org is blocked from Claude's cloud sandbox** (proxy 403, verified). GitHub Actions runners have open
-  internet, so CI does the builds.
+- **dslinux.org is blocked from Claude's cloud sandbox** (proxy 403, verified), and it **timed out from GitHub's runners** on
+  the first CI run but answered on the next one. `fetch-deps.sh` falls back to the Wayback Machine. The toolchain's full
+  SHA-256 is `40e938b51fed9705308c9d71f8854d51de89c1972295cd89ae8e5e128f933aed`. busybox.net also failed once from CI,
+  and the Wayback copy passed the checksum.
+- Claude's sandbox can't download Actions artifacts (blob storage is blocked), so CI logs are read through the jobs API.
+- In a fresh Wheezy container, PIXIL's viewml (DSI product) fails to link with `undefined reference to yylex`, because its Makefile
+  regenerates the parser with the host's bison/flex at every build. Patch `0162` turns PIXIL off.
 - Fixes needed on the git mirror: it drops empty directories (`user/TinySDGL/lib` must exist), and a checkout gives
   every file the same mtime, so autotools tries to regenerate (`aclocal-1.4 is needed`). The fix is to set increasing
   mtimes on sources, then generated files.

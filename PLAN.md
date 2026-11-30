@@ -23,19 +23,24 @@ debug it on Jack's hardware, add `dspkg`, then modernise the toolchain and the k
 DSiLinux's scripts assume one person's PC (`~/Documents/Claude/...`, a local BlocksDS install, a Flatpak melonDS) and keep the
 DSLinux tree as a git-ignored clone. dsix needs a build anyone can run.
 
-1. ✓ Import DSiLinux (history kept) into dsix and add PLAN/CONTEXT/AGENTS.
-2. Pin upstream: `scripts/fetch-upstream.sh` shallow-clones `ipwndev/DSLinux` at `74f4eda53` into `work/dslinux`, then applies
-   `patches/` in order with `git am`.
-3. Make the third-party inputs fetchable and checksummed: the 2008 toolchain (`dslinux-toolchain-2008-01-24-i686.tbz`) and
-   BlocksDS `ndstool` for the DSi header. Replace every hardcoded path with variables that default to `work/third_party/`.
-4. GitHub Actions `.github/workflows/build.yml`: builds the Wheezy i386 Docker image, runs `scripts/build-dsi.sh` and the DSi
-   repack, then uploads as an artifact the DSi-mode ROM, a stock DS-mode ROM, `ROOTFS.IMG` and the build log.
-   GitHub Actions is the build machine (dslinux.org is blocked from Claude's sandbox, and Jack has no Linux PC).
-   It caches the toolchain and keeps a copy as a release asset in case dslinux.org disappears.
-5. A `scripts/release.sh` mode for CI (no card copy) alongside the existing local mode.
+**Status (2026-11-30): done.** First green run: commit `143dde6`. The DSi build takes about 15 minutes and the DS build about 25.
 
-**Done when:** a push produces a green CI run whose artifact holds `dsix-dsi.nds`, the stock DS-mode ROM and `ROOTFS.IMG`, and the
-ROM matches a local Docker build byte for byte (or the differences are explained).
+1. ✓ Import DSiLinux (history kept) into dsix and add PLAN/CONTEXT/AGENTS.
+2. ✓ `scripts/fetch-deps.sh`: fetches `ipwndev/DSLinux` at `74f4eda53` into `work/dslinux` and applies `patches/` with `git am`.
+   It also fetches the 2008 toolchain (full SHA-256 pinned), BusyBox 1.36.1 (SHA-256 pinned) and BlocksDS `ndstool`
+   (built from commit `9435e06`). The toolchain and BusyBox fall back to the Wayback Machine when their sites time out.
+3. ✓ `scripts/env.sh` replaces every hardcoded path. The defaults live under the git-ignored `work/`.
+4. ✓ `scripts/ci-build.sh dsi|ds` and `.github/workflows/build.yml` build on every push to `main` and `claude/**`.
+   Each run uploads two artifacts:
+   - `dsix-dsi-<sha>`: `dslinux-dsimode-ci-<sha>-uc3.nds` (DSi-only header) and `-uc2.nds`, plus `linux/ROOTFS.IMG`
+     (512 MiB ext2, with the apps, tools, terminfo and session hook installed), `linux/DSILOG.TXT`, `SHA256SUMS` and the build log.
+     The ROM is 3.2 MB, with 885 KB left below the 4 MiB ceiling.
+   - `dsix-ds-<sha>`: the stock upstream DS-mode ROM and a FAT32 `dldi.img` for melonDS. The ROM is 2,268,224 bytes,
+     the same size as DSiLinux's Stage 1 build.
+5. ✓ Patch `0162` leaves PIXIL out of the DSI product: its viewml browser failed to link in a fresh container.
+
+Not done: a byte-for-byte comparison with a local build (no local Docker here), and a release-asset copy of the toolchain
+(the Actions cache holds it for now). `scripts/release.sh` is unchanged for card installs on a Linux PC.
 
 Risk: low to medium. The recipe is proven, but it has never run outside the original author's PC.
 
