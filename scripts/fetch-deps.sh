@@ -18,14 +18,15 @@ UPSTREAM_COMMIT=74f4eda53860ca989335ad441bbf098b6dd6835b
 # to use your own copy first (a release asset, for example). The checksum check below applies whatever the source.
 TC_PATH=dslinux.org/toolchain/dslinux-toolchain-2008-01-24-i686.tbz
 TOOLCHAIN_URLS="${TOOLCHAIN_URL:+$TOOLCHAIN_URL }https://$TC_PATH http://$TC_PATH https://web.archive.org/web/2025id_/https://$TC_PATH https://web.archive.org/web/2020id_/http://$TC_PATH"
-# DSiLinux recorded only the ends of this checksum (40e938b5...3aed). Set TOOLCHAIN_SHA256 to pin the full value.
-TOOLCHAIN_SHA256="${TOOLCHAIN_SHA256:-}"
+# Full checksum first seen by CI on 2026-11-30 (from dslinux.org); it matches the ends DSiLinux recorded (40e938b5...3aed).
+TOOLCHAIN_SHA256="${TOOLCHAIN_SHA256:-40e938b51fed9705308c9d71f8854d51de89c1972295cd89ae8e5e128f933aed}"
 TOOLCHAIN_SHA256_HEAD=40e938b5
 TOOLCHAIN_SHA256_TAIL=3aed
 BUSYBOX_URL=https://busybox.net/downloads/busybox-1.36.1.tar.bz2
 BUSYBOX_SHA256=b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314
 NDSTOOL_URL=https://github.com/blocksds/ndstool.git
-NDSTOOL_REF="${NDSTOOL_REF:-master}"
+# pinned to the commit CI first built on 2026-11-30
+NDSTOOL_REF="${NDSTOOL_REF:-9435e06a4678abb88da3740c543c83482d16186c}"
 
 PATCHES=yes; FORCE=no
 for a in "$@"; do

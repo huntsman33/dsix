@@ -13,7 +13,9 @@ mkdir -p out/logs
 step() { echo; echo "== $*"; }
 run_logged() {	# log-name command: run in the container, show the end of the log on failure
 	L=out/logs/$1.log; shift
-	scripts/in-container.sh "$*" > "$L" 2>&1 || { echo "FAILED, last lines of $L:"; tail -40 "$L"; exit 1; }
+	scripts/in-container.sh "$*" > "$L" 2>&1 || {
+		echo "FAILED. First errors in $L:"; grep -n -m 15 -E ": error|Error [0-9]|undefined reference|No such file|command not found" "$L"
+		echo "Last lines:"; tail -60 "$L"; exit 1; }
 }
 
 if ! docker image inspect "$DOCKER_IMAGE" > /dev/null 2>&1; then
