@@ -14,7 +14,10 @@ cd "$DSIX_ROOT"
 
 UPSTREAM_URL=https://github.com/ipwndev/DSLinux.git
 UPSTREAM_COMMIT=74f4eda53860ca989335ad441bbf098b6dd6835b
-TOOLCHAIN_URL=https://dslinux.org/toolchain/dslinux-toolchain-2008-01-24-i686.tbz
+# dslinux.org is not always reachable (GitHub's runners time out on it), so the toolchain has mirrors, tried in order. Set TOOLCHAIN_URL
+# to use your own copy first (a release asset, for example). The checksum check below applies whatever the source.
+TC_PATH=dslinux.org/toolchain/dslinux-toolchain-2008-01-24-i686.tbz
+TOOLCHAIN_URLS="${TOOLCHAIN_URL:+$TOOLCHAIN_URL }https://$TC_PATH http://$TC_PATH https://web.archive.org/web/2025id_/https://$TC_PATH https://web.archive.org/web/2020id_/http://$TC_PATH"
 # DSiLinux recorded only the ends of this checksum (40e938b5...3aed). Set TOOLCHAIN_SHA256 to pin the full value.
 TOOLCHAIN_SHA256="${TOOLCHAIN_SHA256:-}"
 TOOLCHAIN_SHA256_HEAD=40e938b5
@@ -35,11 +38,17 @@ done
 
 mkdir -p "$THIRD_PARTY"
 
-fetch() {	# url output
-	[ -s "$2" ] && return 0
-	echo "downloading $1"
-	curl -fL --retry 4 --retry-delay 5 -o "$2.part" "$1"
-	mv "$2.part" "$2"
+fetch() {	# output url... : the first url that works
+	_out=$1; shift
+	[ -s "$_out" ] && return 0
+	for _u in "$@"; do
+		echo "downloading $_u"
+		if curl -fL --connect-timeout 20 --retry 2 --retry-delay 5 -o "$_out.part" "$_u"; then
+			mv "$_out.part" "$_out"; return 0
+		fi
+		rm -f "$_out.part"
+	done
+	echo "could not download $(basename "$_out") from any source"; return 1
 }
 
 # --- 1. upstream tree + patches -------------------------------------------------------------------------------------------
@@ -76,7 +85,7 @@ fi
 
 # --- 2. toolchain ---------------------------------------------------------------------------------------------------------
 TC_TBZ="$THIRD_PARTY/dslinux-toolchain-2008-01-24-i686.tbz"
-fetch "$TOOLCHAIN_URL" "$TC_TBZ"
+fetch "$TC_TBZ" $TOOLCHAIN_URLS
 SUM=$(sha256sum "$TC_TBZ" | cut -d' ' -f1)
 echo "toolchain sha256 $SUM"
 if [ -n "$TOOLCHAIN_SHA256" ]; then
@@ -95,7 +104,7 @@ TC=$(find "$THIRD_PARTY/toolchain" -path '*/bin/arm-linux-elf-gcc' | head -1)
 echo "toolchain: $(dirname "$(dirname "$TC")")"
 
 # --- 3. BusyBox -----------------------------------------------------------------------------------------------------------
-fetch "$BUSYBOX_URL" "$BUSYBOX_TAR"
+fetch "$BUSYBOX_TAR" "$BUSYBOX_URL" "https://web.archive.org/web/2025id_/$BUSYBOX_URL"
 [ "$(sha256sum "$BUSYBOX_TAR" | cut -d' ' -f1)" = "$BUSYBOX_SHA256" ] || { echo "BusyBox checksum mismatch"; exit 1; }
 echo "busybox: $BUSYBOX_TAR (checksum ok)"
 
