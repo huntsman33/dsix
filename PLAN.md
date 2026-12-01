@@ -68,6 +68,11 @@ working in melonDS either, so the console is the test target. The melonDS cause 
 
 ## Phase 2: Debug and fill gaps on Jack's console
 
+**Status (2026-12-01):** with the Atheros firmware installed (`docs/CONSOLE-SETUP.md` Part I), **WPA2 joined Jack's phone hotspot** on
+channel 1 in about 28 s, with DHCP and DNS working. This is the first WPA2 join for this code. The scan still only sees channel 1. Baseline
+speed: 1 MB in 50 s (about 20 KB/s) with `speedtest` (`rootfs/usr/bin/speedtest`). Patch `0163` moves the mailbox to CMD53 block
+transfers (untested on the console). It falls back to byte transfers if a block read of the CCCR does not match.
+
 DSiLinux was tested on a DSi XL. Jack's console may be a regular DSi, which has a different Wi-Fi board and possibly different
 touch calibration.
 
