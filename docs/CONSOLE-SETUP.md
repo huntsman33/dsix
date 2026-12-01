@@ -119,7 +119,8 @@ These files are private, like the NAND backup. Never upload them.
    - **General:** Console type **DSi**. Tick **Boot game directly**.
    - **DSi-mode:** set DSi ARM9 BIOS, DSi ARM7 BIOS, DSi firmware and DSi NAND to the files from Part F (the NAND is your copy).
    - **DSi-mode > SD card:** enable it, set the image to `dsisd.img`, and leave read-only off.
-3. **File > Open ROM**, then pick `dslinux-dsimode-ci-…-uc3.nds`.
+3. **File > Open ROM**, then pick `dslinux-dsimode-ci-…-uc3.nds`. Don't use **System > Boot firmware**: that starts your NAND's
+   Unlaunch, which needs an SD image with 32 KiB clusters (builds from 2026-12-01 on have them; older ones show "Clusters too small").
 4. Expected: a boot log, then a **self-test** where `RAM`, `SD`, `CLK`, `CONF` and `ROOT` all say **PASS**, then the desktop
    on the top screen. The bottom screen is a trackpad plus keyboard. Tap **Desk** for the desktop, or use the Terminal from the Start menu.
 5. Try `cat /proc/meminfo` in a terminal. `MemTotal` should be about 12 MB or more (the 16 MB build).
