@@ -144,8 +144,9 @@ MAC `00:00:00:00:00:00`, and `ping` fails with "error 101" (network unreachable)
 
 1. Install **ninfs** (<https://github.com/ihaveamac/ninfs/releases>, the Windows installer). It opens a NAND backup like a drive.
 2. Mount a **copy** of `DT…\nand.bin` with ninfs, choosing the DSi NAND type (it needs the dumpTool footer, which your backup has).
-   Go to `twln\title\0003000f\484e4341\content\` and copy the `.app` file there (about 98 KB, title "HNCA", Wi-Fi firmware)
-   to your private dumps folder. Unmount.
+   The mounted drive shows the decrypted partition as `twl_main.img`, unless your ninfs version shows folders directly. Open that image
+   with 7-Zip (it reads FAT images), go to `title\0003000f\484e4341\content\`, and extract the `.app` file there (about 98 KB,
+   title "HNCA", Wi-Fi firmware) to your private dumps folder. Unmount.
 3. Writing it into `ROOTFS.IMG` needs Linux's ext2 tools. On Windows, use WSL: in PowerShell as administrator, run `wsl --install`,
    reboot, then in the Ubuntu window run `sudo apt install -y e2fsprogs python3 git`.
 4. With the card in the PC (say it's drive E:), in Ubuntu:
