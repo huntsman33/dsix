@@ -46,6 +46,12 @@ Risk: low to medium. The recipe is proven, but it has never run outside the orig
 
 ## Phase 1: First boot (emulator, then console)
 
+**Status (2026-12-01): passed on the real console.** Jack's DSi XL (1.4.5A) has Unlaunch + TWiLight Menu++ and a NAND backup.
+The CI build `01b5117` (`-uc3.nds`) boots from TWiLight to the desktop. Self-test: `MemTotal 13104 kB`, RAM PASS (16 MB real),
+SD PASS, CLK PASS (ARM9 at 134 MHz), CONF PASS (root is `sd:/linux/ROOTFS.IMG`), ROOT ext2 read-write. The stock DS-mode build
+was not tried. **melonDS 1.1 DSi mode shows a white screen** with the same ROM (direct boot). DSiLinux never got DSi mode
+working in melonDS either, so the console is the test target. The melonDS cause is still open.
+
 1. **melonDS DS mode, no dumps (sanity check).** Boot a stock DS-mode ROM (built from unpatched upstream in the same container) in melonDS with FreeBIOS, so the
    build is proven before anything DSi-specific. Expect a shell with 4 MB RAM.
    The DSi-mode ROM **cannot** run in DS mode: it needs 16 MB and faults without it.
@@ -61,6 +67,11 @@ Risk: low to medium. The recipe is proven, but it has never run outside the orig
 **Done when (milestone 1):** a working terminal in melonDS. **Done when (phase):** the self-test passes on Jack's console.
 
 ## Phase 2: Debug and fill gaps on Jack's console
+
+**Status (2026-12-01):** with the Atheros firmware installed (`docs/CONSOLE-SETUP.md` Part I), **WPA2 joined Jack's phone hotspot** on
+channel 1 in about 28 s, with DHCP and DNS working. This is the first WPA2 join for this code. The scan still only sees channel 1. Baseline
+speed: 1 MB in 50 s (about 20 KB/s) with `speedtest` (`rootfs/usr/bin/speedtest`). Patch `0163` moves the mailbox to CMD53 block
+transfers (untested on the console). It falls back to byte transfers if a block read of the CCCR does not match.
 
 DSiLinux was tested on a DSi XL. Jack's console may be a regular DSi, which has a different Wi-Fi board and possibly different
 touch calibration.

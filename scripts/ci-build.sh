@@ -81,6 +81,7 @@ scripts/make-logfile.sh $A/linux/DSILOG.TXT
 export IMG
 scripts/install-apps.sh -i "$IMG"
 scripts/install-session.sh -i "$IMG"
+scripts/install-rootfs-files.sh -i "$IMG"
 scripts/build-tools.sh -i "$IMG"
 scripts/fix-stacks.sh -i "$IMG"
 scripts/install-terminfo.sh -i "$IMG"
@@ -91,7 +92,7 @@ cp "$ROM" $A/
 cp out/dsi-mode/dslinux-dsimode-$TAG-uc2.nds $A/ 2>/dev/null || true
 cp out/logs/dsi-build.log $A/build.log
 
-step "dsisd.img (SD card image for melonDS DSi mode: MBR, FAT32, the same linux/ folder)"
-scripts/make-sd-image.sh $A/dsisd.img 640 $A
+step "dsisd.img (SD card image for melonDS DSi mode: MBR, FAT32 with 32 KiB clusters, the same linux/ folder)"
+scripts/make-sd-image.sh $A/dsisd.img 2200 $A
 ( cd $A && sha256sum *.nds linux/* dsisd.img > SHA256SUMS )
 step "done: $A"; ls -la $A $A/linux

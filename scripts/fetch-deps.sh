@@ -79,6 +79,11 @@ else
 		git -C "$DSLINUX_TREE" checkout -q -b dsi
 		git -C "$DSLINUX_TREE" -c user.name=dsix -c user.email=dsix@invalid am -q --keep-cr "$DSIX_ROOT"/patches/*.patch
 	fi
+	# git gives checked-out files arbitrary relative mtimes. When t1.y or t2.l comes out newer than its checked-in output,
+	# make re-runs bison/flex, and the regenerated parser fails to link in viewml (undefined yylex / yyjscriptlval):
+	# the DS build failed this way at random. Mark the checked-in outputs as newest so they are always used.
+	JS="$DSLINUX_TREE/user/pixil/packages/viewml/viewml/jscript"
+	[ -d "$JS" ] && touch -c "$JS"/t1.c "$JS"/t1.h "$JS"/t2.c 2>/dev/null
 	echo "$UPSTREAM_COMMIT $WANT" > "$STAMP"
 	# the stamp must not be packaged or committed
 	echo ".dsix-tree" >> "$DSLINUX_TREE/.git/info/exclude"

@@ -1,0 +1,20 @@
+#!/bin/hush
+# speedtest: times an HTTP download and prints the speed (BusyBox has no `time`, so it uses /proc/uptime).
+# hush, not /bin/sh: /bin/sh is the ROM's BusyBox 1.00 msh (no functions, no $(( ))). The ROM's old BusyBox has no wget, so
+# wget is the /bin link to BusyBox 1.36.1 (bb itself refuses "bb wget": it takes its applet from the name it is called by).
+# Usage: speedtest [URL [BYTES]]    default: thinkbroadband's 1 MB file (tele2's did not answer from Australia; thinkbroadband refuses the name "Wget", hence -U)
+URL=${1:-http://ipv4.download.thinkbroadband.com/1MB.zip}
+BYTES=${2:-1048576}
+now() { read u rest < /proc/uptime; echo "${u%.*}${u#*.}"; }	# hundredths of a second
+echo "speedtest: $URL"
+t0=$(now)
+if ! wget -q -U Mozilla -T 120 -O /dev/null "$URL"; then
+	echo "speedtest: download FAILED after $(( ($(now) - t0) / 100 )) s"
+	echo "address: $(ifconfig wlan0 2>/dev/null | grep 'inet addr' | sed 's/.*inet addr:\([0-9.]*\).*/\1/')"
+	echo "DNS:"; cat /etc/resolv.conf 2>/dev/null
+	echo "default route:"; grep -c '^wlan0	00000000' /proc/net/route
+	exit 1
+fi
+cs=$(( $(now) - t0 ))
+[ "$cs" -gt 0 ] || cs=1
+echo "speedtest: $BYTES bytes in $(( cs / 100 )).$(( cs % 100 / 10 )) s = $(( BYTES * 100 / 1024 / cs )) KB/s"

@@ -23,6 +23,7 @@ What you'll have at the end:
 | F | BIOS and firmware dumps, so melonDS can run in **DSi mode** |
 | G | dsix running in melonDS DSi mode |
 | H | dsix running on the real DSi XL |
+| I | Wi-Fi firmware installed, so the DSi's Wi-Fi chip works |
 
 ---
 
@@ -119,7 +120,8 @@ These files are private, like the NAND backup. Never upload them.
    - **General:** Console type **DSi**. Tick **Boot game directly**.
    - **DSi-mode:** set DSi ARM9 BIOS, DSi ARM7 BIOS, DSi firmware and DSi NAND to the files from Part F (the NAND is your copy).
    - **DSi-mode > SD card:** enable it, set the image to `dsisd.img`, and leave read-only off.
-3. **File > Open ROM**, then pick `dslinux-dsimode-ci-…-uc3.nds`.
+3. **File > Open ROM**, then pick `dslinux-dsimode-ci-…-uc3.nds`. Don't use **System > Boot firmware**: that starts your NAND's
+   Unlaunch, which needs an SD image with 32 KiB clusters (builds from 2026-12-01 on have them; older ones show "Clusters too small").
 4. Expected: a boot log, then a **self-test** where `RAM`, `SD`, `CLK`, `CONF` and `ROOT` all say **PASS**, then the desktop
    on the top screen. The bottom screen is a trackpad plus keyboard. Tap **Desk** for the desktop, or use the Terminal from the Start menu.
 5. Try `cat /proc/meminfo` in a terminal. `MemTotal` should be about 12 MB or more (the 16 MB build).
@@ -134,6 +136,31 @@ These files are private, like the NAND backup. Never upload them.
 5. Power on. In TWiLight Menu++, start the dsix ROM. Expected: the same self-test and desktop as in G.
 6. To turn it off, use **Start > Shut down**, not the power button. The root image has no journal, so a hard power-off can
    leave it needing a repair.
+
+## I. Wi-Fi firmware (needed once, for Wi-Fi)
+
+The DSi's Wi-Fi chip needs Nintendo's firmware, which can't ship with dsix. Without it, `ifconfig wlan0` shows the interface down with
+MAC `00:00:00:00:00:00`, and `ping` fails with "error 101" (network unreachable). The firmware comes from your own NAND backup.
+
+1. Install **ninfs** (<https://github.com/ihaveamac/ninfs/releases>, the Windows installer). It opens a NAND backup like a drive.
+2. Mount a **copy** of `DT…\nand.bin` with ninfs, choosing the DSi NAND type (it needs the dumpTool footer, which your backup has).
+   The mounted drive shows the decrypted partition as `twl_main.img`, unless your ninfs version shows folders directly. Open that image
+   with 7-Zip (it reads FAT images), go to `title\0003000f\484e4341\content\`, and extract the `.app` file there (about 98 KB,
+   title "HNCA", Wi-Fi firmware) to your private dumps folder. Unmount.
+3. Writing it into `ROOTFS.IMG` needs Linux's ext2 tools. On Windows, use WSL: in PowerShell as administrator, run `wsl --install`,
+   reboot, then in the Ubuntu window run `sudo apt install -y e2fsprogs python3 git`.
+4. With the card in the PC (say it's drive E:), in Ubuntu:
+
+   ```
+   git clone https://github.com/huntsman33/dsix.git && cd dsix
+   scripts/add-dsi-wifi-fw.sh -i /mnt/e/linux/ROOTFS.IMG "/mnt/c/Users/<you>/Documents/dsi-dumps/<file>.app"
+   ```
+
+   It checks the file's internal SHA-1 sums before writing, and prints `in ROOTFS.IMG: /usr/lib/firmware/dsi-wifi.bin (… bytes)`.
+5. Eject the card safely, boot dsix, then use **Network > Wi-Fi**, **Scan**, pick your network, and **Connect**. Expect up to a minute or
+   two for the first connect.
+
+Keep the `.app` private like the dumps. Never upload it.
 
 ## What to send back
 
