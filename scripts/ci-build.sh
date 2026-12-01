@@ -81,6 +81,7 @@ scripts/make-logfile.sh $A/linux/DSILOG.TXT
 export IMG
 scripts/install-apps.sh -i "$IMG"
 scripts/install-session.sh -i "$IMG"
+scripts/install-rootfs-files.sh -i "$IMG"
 scripts/build-tools.sh -i "$IMG"
 scripts/fix-stacks.sh -i "$IMG"
 scripts/install-terminfo.sh -i "$IMG"
