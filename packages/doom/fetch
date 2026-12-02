@@ -1,0 +1,15 @@
+# Run by scripts/build-packages.sh on the build host, in a copy of this folder: gets what the build needs from the network.
+#   doomgeneric (GPL-2.0, id Software's DOOM source) at the commit doom/README.md names, with doom/doomgeneric-ds.patch applied
+#   the shareware DOOM1.WAD v1.9 ("freely distributable", John Carmack), from Ubuntu's doom-wad-shareware package, checked by SHA-256
+set -e
+REPO=$DSIX_ROOT
+rm -rf src && git clone -q https://github.com/ozkl/doomgeneric dg && git -C dg checkout -q e257a09
+mv dg/doomgeneric src && rm -rf dg
+( cd src && patch -p1 < "$REPO/doom/doomgeneric-ds.patch" )
+cp "$REPO/doom/doomgeneric_ds.c" "$REPO/doom/default.cfg" .
+DEB=doom-wad-shareware_1.9.fixed-5_all.deb
+curl -fsSLo $DEB "http://archive.ubuntu.com/ubuntu/pool/multiverse/d/doom-wad-shareware/$DEB"
+[ "$(sha256sum $DEB | cut -d' ' -f1)" = e1bf852017336240260465dea5975fa11e5f8c39c8de0fc1110e60b5a65178c6 ] || { echo "$DEB: checksum"; exit 1; }
+mkdir deb && dpkg-deb -x $DEB deb
+cp deb/usr/share/games/doom/doom1.wad doom1.wad && rm -rf deb $DEB
+[ "$(md5sum doom1.wad | cut -d' ' -f1)" = f0cefca49926d00903cf57551d901abe ] || { echo "doom1.wad: not the shareware v1.9 WAD"; exit 1; }
