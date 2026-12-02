@@ -1,6 +1,6 @@
 #!/bin/sh
 # Writes the plain files under rootfs/ (shell tools such as /usr/bin/speedtest) into the card's ROOTFS.IMG at the same paths.
-# Files whose mode has the execute bit get mode 0755, the rest 0644. Directories must already exist in the image.
+# Files whose mode has the execute bit get mode 0755, the rest 0644. Missing directories are made (mode 0755).
 # Usage: scripts/install-rootfs-files.sh [-i ROOTFS.IMG]     (card in the PC; ci-build.sh runs it)
 . "$(dirname "$0")/card.sh"
 if [ "$1" = "-i" ]; then IMG="$2"; shift 2; fi
@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 scripts/rootfs-check.sh "$IMG" > /dev/null || { echo "image has errors: scripts/rootfs-check.sh -y first"; exit 1; }
 CMDS=$(mktemp)
 FILES=$(cd rootfs && find . -type f | sed 's:^\./:/:' | sort)
+DIRS=$(cd rootfs && find . -mindepth 1 -type d | sed 's:^\./:/:' | sort)
+img_mkdir $DIRS >> "$CMDS"	# only the missing ones (card.sh: mkdir on an existing directory leaves an orphan)
 for f in $FILES; do
 	if [ -x "rootfs$f" ]; then m=0100755; else m=0100644; fi
 	printf 'rm %s\nwrite rootfs%s %s\nsif %s mode %s\n' "$f" "$f" "$f" "$f" $m >> "$CMDS"

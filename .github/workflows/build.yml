@@ -53,3 +53,49 @@ jobs:
             out/logs
           if-no-files-found: warn
           retention-days: 30
+
+  # dspkg (docs/DSPKG.md): sign the packages the dsi build made and put them on the "packages" release, where the DSi's
+  # /etc/dspkg/sources points. Runs for main, and for any branch when started by hand (Actions > build > Run workflow).
+  # Needs the repository secret DSPKG_SIGNING_KEY (the PEM text of ~/.dspkg/dsix.pem from scripts/dspkg-tool.py keygen);
+  # without it the job only says so.
+  packages:
+    needs: build
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      DSPKG_SIGNING_KEY: ${{ secrets.DSPKG_SIGNING_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dsix-dsi-${{ github.sha }}
+          path: artifact
+
+      - name: Sign and publish
+        run: |
+          if [ -z "$DSPKG_SIGNING_KEY" ]; then
+            echo "::notice::No DSPKG_SIGNING_KEY secret: packages not published (docs/DSPKG.md, Publishing)"
+            exit 0
+          fi
+          REPO=$(dirname "$(find artifact -path '*/packages/INDEX' | head -1)")
+          [ -f "$REPO/INDEX" ] || { echo "::error::no packages/INDEX in the build artifact"; exit 1; }
+          python3 scripts/dspkg-tool.py index "$REPO"
+          PEM=$(mktemp); printf '%s\n' "$DSPKG_SIGNING_KEY" > "$PEM"
+          PUB=$(python3 scripts/dspkg-tool.py pubkey "$PEM"); rm -f "$PEM"
+          echo "signing key: $PUB"
+          if [ -f rootfs/etc/dspkg/keys/dsix.pub ] && ! grep -qx "$PUB" rootfs/etc/dspkg/keys/dsix.pub; then
+            echo "::error::DSPKG_SIGNING_KEY does not match rootfs/etc/dspkg/keys/dsix.pub"; exit 1
+          fi
+          echo "$PUB" > pub.hex
+          python3 scripts/dspkg-tool.py verify "$REPO" pub.hex
+          gh release view packages > /dev/null 2>&1 ||
+            gh release create packages --title "dspkg packages" --latest=false \
+              --notes "Packages for dspkg, the DSi package manager (docs/DSPKG.md). Updated by the build workflow; the INDEX is Ed25519-signed."
+          # the packages first, the index last, so a DSi never sees an index naming files that are not there yet
+          gh release upload packages "$REPO"/*.dspkg --clobber
+          gh release upload packages "$REPO/INDEX" "$REPO/INDEX.sig" --clobber
+          cat "$REPO/INDEX"

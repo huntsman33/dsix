@@ -12,13 +12,13 @@ scripts/rootfs-check.sh "$IMG" > /dev/null || { echo "image has errors: scripts/
 mkdir -p out/session
 OLD=$(debugfs -R "cat /etc/profile" "$IMG" 2>/dev/null)
 if printf '%s\n' "$OLD" | grep -q "DSLinuxDSi: terminal types (3)" && printf '%s\n' "$OLD" | grep -q "/boot/session" &&
-   printf '%s\n' "$OLD" | grep -q "DSLinuxDSi: hush (1)"; then
-	echo "/etc/profile already has the terminal types, /boot/session and the hush hand-over"
+   printf '%s\n' "$OLD" | grep -q "DSLinuxDSi: hush (1)" && printf '%s\n' "$OLD" | grep -q "DSLinuxDSi: local bin (1)"; then
+	echo "/etc/profile already has the terminal types, /usr/local/bin, /boot/session and the hush hand-over"
 	exit 0
 fi
 {
 	# what is there, without an older terminal-types block and the session lines (both are written again below)
-	printf '%s\n' "$OLD" | sed '/DSLinuxDSi: terminal types/,/^esac$/d;/DSLinuxDSi: hush/,/^fi$/d' | grep -v "boot/session" | grep -v '^$'
+	printf '%s\n' "$OLD" | sed '/DSLinuxDSi: terminal types/,/^esac$/d;/DSLinuxDSi: local bin/,/^esac$/d;/DSLinuxDSi: hush/,/^fi$/d' | grep -v "boot/session" | grep -v '^$'
 	echo '# DSLinuxDSi: terminal types (3). The DSi'"'"'s ncurses has no default directory: TERMINFO says where the descriptions are'
 	echo '# (scripts/install-terminfo.sh). Those types stay as they are; anything else becomes xterm.'
 	echo 'TERMINFO=/usr/share/terminfo'
@@ -26,6 +26,11 @@ fi
 	echo 'case "$TERM" in'
 	echo 'linux|xterm|xterm-256color|xterm-color|vt100|vt102|vt220|screen|screen-256color|tmux|tmux-256color|ansi|dumb) ;;'
 	echo '*) TERM=xterm; export TERM ;;'
+	echo 'esac'
+	echo '# DSLinuxDSi: local bin (1). Programs installed by dspkg (docs/DSPKG.md) live in /usr/local/bin and /usr/local/sbin.'
+	echo 'case ":$PATH:" in'
+	echo '*:/usr/local/bin:*) ;;'
+	echo '*) PATH=$PATH:/usr/local/bin:/usr/local/sbin; export PATH ;;'
 	echo 'esac'
 	echo '# DSLinuxDSi: the desktop at boot (the ROM'"'"'s /boot/session; scripts/install-session.sh)'
 	echo '[ -f /boot/session ] && . /boot/session'
@@ -49,5 +54,5 @@ debugfs -w -f out/session/cmds "$IMG" > /dev/null 2>&1
 sync
 P=$(debugfs -R "cat /etc/profile" "$IMG" 2>/dev/null)
 printf '%s\n' "$P" | grep -q "/boot/session" && printf '%s\n' "$P" | grep -q "DSLinuxDSi: terminal types (3)" &&
-	printf '%s\n' "$P" | grep -q "DSLinuxDSi: hush (1)" && echo "/etc/profile: terminal types, starts /boot/session, hands over to hush" ||
+	printf '%s\n' "$P" | grep -q "DSLinuxDSi: hush (1)" && printf '%s\n' "$P" | grep -q "DSLinuxDSi: local bin (1)" && echo "/etc/profile: terminal types, starts /boot/session, hands over to hush" ||
 	{ echo "/etc/profile NOT written"; exit 1; }

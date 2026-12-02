@@ -1,0 +1,6 @@
+# dspkg sources (docs/DSPKG.md), one per line: NAME URL KEY
+# The source's INDEX must be signed by /etc/dspkg/keys/KEY.pub. The first source that has a package wins.
+# scripts/install-rootfs-files.sh rewrites this file: keep your own lines in a copy if you change it.
+dsix https://github.com/huntsman33/dsix/releases/download/packages dsix
+# A PC on the same network (python3 scripts/dspkg-tool.py serve out/packages), signed with your own key:
+#pc http://192.168.1.2:8000 pc
