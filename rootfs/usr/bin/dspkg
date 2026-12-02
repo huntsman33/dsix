@@ -146,7 +146,8 @@ cmd_files() {
 }
 
 # free KB on the file system that holds the install root, and RAM that could be had (MemFree + Cached)
-disk_free() { df "${ROOT:-/}" 2>/dev/null | awk 'END { print $(NF - 2) }'; }
+# (/ is the read-only ROM; /usr is on ROOTFS.IMG, mounted at /media/linux, so ask df about /usr: "/." follows the link)
+disk_free() { df "$ROOT/usr/." 2>/dev/null | awk 'END { print $(NF - 2) }'; }
 ram_free() { awk '$1 == "MemFree:" || $1 == "Cached:" { k += $2 } END { print k + 0 }' /proc/meminfo; }
 
 # resolve NAME: adds to $ORDER the install order for NAME (dependencies first), packages not yet installed or out of date
