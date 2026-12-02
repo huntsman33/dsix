@@ -128,6 +128,8 @@ PC through a Windows port forward, so GitHub is the easier path.)
 
 First console numbers (2026-12-02, DSi XL on a phone hotspot in Australia): a 206-byte INDEX over HTTPS from GitHub takes
 3.2 s (two TLS handshakes, github.com then the download host); `dsverify` takes 0.68 s per signature check.
+`doom` (1.97 MB download, 4.5 MB installed) downloads at 111-136 KB/s and runs. The first try froze the DSi while installing,
+when the data was written three times without a sync; since the stage is renamed into place and synced, it installs fine.
 
 `dspkg` prints the size, time and speed of every download, and how long the signature check took. `speedtest URL` (an `https://`
 URL works once the ROM has TLS) times one download. Compare one small file over HTTPS with the same over HTTP to see the handshake
