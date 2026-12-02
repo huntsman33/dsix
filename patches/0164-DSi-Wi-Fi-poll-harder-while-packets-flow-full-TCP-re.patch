@@ -1,0 +1,75 @@
+From c83a12c4553e181d1e090e4d8e024f3c78f73d42 Mon Sep 17 00:00:00 2001
+From: dsix <dsix@invalid>
+Date: Tue, 1 Dec 2026 13:12:19 +0000
+Subject: [PATCH] DSi Wi-Fi: poll harder while packets flow; full TCP receive
+ window
+
+With CMD53 block transfers a 1 MB download took about 23 s (44 KB/s,
+from 20) at roughly 30 ms per packet, far more than the transfer itself.
+The packet thread slept for 2 ticks (20 ms) whenever no packet was
+waiting. Now, while packets arrive, the ARM7 waits up to 3 ms for the
+next one, the thread looks again at once after any activity, and it
+sleeps 1 tick when idle.
+
+tcp_init gave this 16 MB machine half the default receive buffer
+(43689 bytes, about 32 KB of window), and without sysctl it cannot be
+raised at run time: 87380 now, which is the default for larger machines.
+---
+ linux-2.6.x/arch/arm/mach-nds/dsiwifi.c | 12 ++++++++++--
+ linux-2.6.x/net/ipv4/tcp.c              |  4 ++--
+ 2 files changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c b/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
+index f08a8fb9a..797c6169a 100644
+--- a/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
++++ b/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
+@@ -58,6 +58,7 @@ static unsigned char *fw;
+ static unsigned int fw_len;
+ 
+ static unsigned int twl_d[19];
++static unsigned long rx_busy;	/* jiffies of the last received mailbox packet (the packet thread polls harder while they flow) */
+ static int twl_ret = -100;	/* -100 = not run yet, -101 = refused (nds up) */
+ 
+ static char ulog[2900];	/* with the run table (about 900 bytes) it must fit the 4 KB /proc page */
+@@ -1264,14 +1265,21 @@ static int wthread(void *arg)
+ 		}
+ 		for (i = 0; i < 16; i++) {			/* whatever arrived: at most 16 packets per round */
+ 			unsigned int out[19];
++			/* while packets are flowing (one in the last 100 ms), the ARM7 waits up to 3 ms for the next one: the chip has no
++			 * interrupt here, and going to sleep for a tick (10 ms) after every gap between two packets held a download to
++			 * a fraction of what the bus can do */
++			unsigned int wait = (i == 0 && time_before(jiffies, rx_busy + HZ / 10)) ? 3 : 0;
+ 
+-			if (dsisd_twlop_rx(12, 0, 0, 0, 0, out, rx) != 0 || out[1] == 5)
++			if (dsisd_twlop_rx(12, 0, wait, 0, 0, out, rx) != 0 || out[1] == 5)
+ 				break;
++			rx_busy = jiffies;
+ 			handle_pkt(out[0], 0);
+ 		}
+ 		if (i == 16)					/* more waiting: no pause */
+ 			continue;
+-		wait_event_interruptible_timeout(thr_wait, !thr_run || skb_queue_len(&txq) || conn_pending || disc_pending || scan_pending, 2);
++		if (i > 0 || skb_queue_len(&txq))		/* something happened: look again at once */
++			continue;
++		wait_event_interruptible_timeout(thr_wait, !thr_run || skb_queue_len(&txq) || conn_pending || disc_pending || scan_pending, 1);
+ 	}
+ 	thr_alive = 0;
+ 	complete_and_exit(&thr_done, 0);
+diff --git a/linux-2.6.x/net/ipv4/tcp.c b/linux-2.6.x/net/ipv4/tcp.c
+index 7af9a570f..b679f279f 100644
+--- a/linux-2.6.x/net/ipv4/tcp.c
++++ b/linux-2.6.x/net/ipv4/tcp.c
+@@ -2121,8 +2121,8 @@ void __init tcp_init(void)
+ 	if (order < 3) {
+ 		sysctl_tcp_wmem[2] = 64 * 1024;
+ 		sysctl_tcp_rmem[0] = PAGE_SIZE;
+-		sysctl_tcp_rmem[1] = 43689;
+-		sysctl_tcp_rmem[2] = 2 * 43689;
++		sysctl_tcp_rmem[1] = 87380;	/* DSi (16 MB, no sysctl): the full default window, for downloads over a */
++		sysctl_tcp_rmem[2] = 2 * 87380;	/* long round trip (Australia to Europe is about 300 ms) */
+ 	}
+ 
+ 	printk(KERN_INFO "TCP: Hash tables configured "
+-- 
+2.43.0
+

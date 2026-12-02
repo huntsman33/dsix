@@ -7,6 +7,8 @@ URL=${1:-http://ipv4.download.thinkbroadband.com/1MB.zip}
 BYTES=${2:-1048576}
 now() { read u rest < /proc/uptime; echo "${u%.*}${u#*.}"; }	# hundredths of a second
 echo "speedtest: $URL"
+h=${URL#*://}; h=${h%%/*}
+echo "round trip: $(ping -c 3 "$h" 2>&1 | grep round-trip)"	# the download speed is limited to about window / round trip
 t0=$(now)
 if ! wget -q -U Mozilla -T 120 -O /dev/null "$URL"; then
 	echo "speedtest: download FAILED after $(( ($(now) - t0) / 100 )) s"
