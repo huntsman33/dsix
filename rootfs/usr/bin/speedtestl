@@ -1,0 +1,3 @@
+#!/bin/hush
+# speedtestl: the 10 MB speed test (the same as "speedtest -l").
+exec /usr/bin/speedtest -l
