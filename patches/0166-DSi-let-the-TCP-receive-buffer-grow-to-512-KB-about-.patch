@@ -1,0 +1,32 @@
+From 8203d77aa96a8cb8da26acf75c6fde1b4e385e26 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 14:01:44 +0000
+Subject: [PATCH] DSi: let the TCP receive buffer grow to 512 KB (about a 256
+ KB window)
+
+---
+ linux-2.6.x/net/ipv4/tcp.c | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/linux-2.6.x/net/ipv4/tcp.c b/linux-2.6.x/net/ipv4/tcp.c
+index b679f279f..f78e7d274 100644
+--- a/linux-2.6.x/net/ipv4/tcp.c
++++ b/linux-2.6.x/net/ipv4/tcp.c
+@@ -2121,8 +2121,12 @@ void __init tcp_init(void)
+ 	if (order < 3) {
+ 		sysctl_tcp_wmem[2] = 64 * 1024;
+ 		sysctl_tcp_rmem[0] = PAGE_SIZE;
+-		sysctl_tcp_rmem[1] = 87380;	/* DSi (16 MB, no sysctl): the full default window, for downloads over a */
+-		sysctl_tcp_rmem[2] = 2 * 87380;	/* long round trip (Australia to Europe is about 300 ms) */
++		/* DSi (16 MB, no sysctl): start at the full default buffer and let autotuning grow it to 512 KB for downloads
++		 * over a long round trip (Australia to Europe is about 440 ms). Only about half of the buffer becomes window
++		 * (3/4 for tcp_adv_win_scale, and each 1.46 KB packet takes about 2.2 KB), so 512 KB gives about a 256 KB
++		 * window. The memory is only held while received data waits to be read, in 2 KB pieces. */
++		sysctl_tcp_rmem[1] = 87380;
++		sysctl_tcp_rmem[2] = 512 * 1024;
+ 	}
+ 
+ 	printk(KERN_INFO "TCP: Hash tables configured "
+-- 
+2.43.0
+

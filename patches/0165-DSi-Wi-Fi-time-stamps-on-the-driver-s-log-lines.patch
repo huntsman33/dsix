@@ -1,0 +1,66 @@
+From c93702e52acf7d1c964d089b355f29e63415e2f2 Mon Sep 17 00:00:00 2001
+From: dsix <dsix@invalid>
+Date: Wed, 2 Dec 2026 04:40:18 +0000
+Subject: [PATCH] DSi Wi-Fi: time stamps on the driver's log lines
+
+Joining takes about 26 s from the first connect command to the connect
+event, and the log does not show where: the channel scan, the PMK
+(PBKDF2, 4096 rounds), or the firmware. Every line of the driver's log
+(dmesg and /proc/dsiwifi2) now starts with the seconds since boot.
+---
+ linux-2.6.x/arch/arm/mach-nds/dsiwifi.c | 31 ++++++++++++-------------
+ 1 file changed, 15 insertions(+), 16 deletions(-)
+
+diff --git a/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c b/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
+index 797c6169a..0f576ec44 100644
+--- a/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
++++ b/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
+@@ -70,30 +70,29 @@ static const char *twl_step[] = { "nothing", "power, antenna", "RTC clock output
+ 				  "boot ROM version (BMI)", "BMI settings", "start the firmware", "wait for the firmware's first message",
+ 				  "all done" };
+ 
+-static void lg(const char *fmt, unsigned int a, unsigned int b, unsigned int c)
++/* a log line, prefixed with the seconds since boot to 1/100 s (the log shows where joining spends its time) */
++static void lgs(const char *line)
+ {
+-	char line[128];
+-	int n = snprintf(line, sizeof(line), fmt, a, b, c);
++	char t[16];
++	unsigned long j = jiffies - INITIAL_JIFFIES;
++	int k = snprintf(t, sizeof(t), "%lu.%02lu ", j / HZ, (j % HZ) * 100 / HZ);
++	int n = strlen(line);
+ 
+-	printk(KERN_INFO "dsiwifi2: %s", line);
+-	if (ulog_len + n < (int)sizeof(ulog) - 1) {
+-		memcpy(ulog + ulog_len, line, n);
+-		ulog_len += n;
++	printk(KERN_INFO "dsiwifi2: %s%s", t, line);
++	if (ulog_len + k + n < (int)sizeof(ulog) - 1) {
++		memcpy(ulog + ulog_len, t, k);
++		memcpy(ulog + ulog_len + k, line, n);
++		ulog_len += k + n;
+ 		ulog[ulog_len] = 0;
+ 	}
+ }
+ 
+-/* a ready-made line into the log */
+-static void lgs(const char *line)
++static void lg(const char *fmt, unsigned int a, unsigned int b, unsigned int c)
+ {
+-	int n = strlen(line);
++	char line[128];
+ 
+-	printk(KERN_INFO "dsiwifi2: %s", line);
+-	if (ulog_len + n < (int)sizeof(ulog) - 1) {
+-		memcpy(ulog + ulog_len, line, n);
+-		ulog_len += n;
+-		ulog[ulog_len] = 0;
+-	}
++	snprintf(line, sizeof(line), fmt, a, b, c);
++	lgs(line);
+ }
+ 
+ static const char *twl_chip(unsigned int id)
+-- 
+2.43.0
+
