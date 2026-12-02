@@ -126,6 +126,9 @@ PC through a Windows port forward, so GitHub is the easier path.)
 
 ## Measuring
 
+First console numbers (2026-12-02, DSi XL on a phone hotspot in Australia): a 206-byte INDEX over HTTPS from GitHub takes
+3.2 s (two TLS handshakes, github.com then the download host); `dsverify` takes 0.68 s per signature check.
+
 `dspkg` prints the size, time and speed of every download, and how long the signature check took. `speedtest URL` (an `https://`
 URL works once the ROM has TLS) times one download. Compare one small file over HTTPS with the same over HTTP to see the handshake
 cost; GitHub costs two handshakes per file (the redirect).
