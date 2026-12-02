@@ -12,6 +12,7 @@ BIN=${1:-out/tools/dsverify}
 head -c 4 "$BIN" | grep -q bFLT || { echo "$BIN is not a DSi (bFLT) binary"; exit 1; }
 ls rootfs/etc/dspkg/keys/*.pub > /dev/null 2>&1 || echo "note: no key in rootfs/etc/dspkg/keys/ yet: dspkg update will refuse every index"
 scripts/install-rootfs-files.sh -i "$IMG" || exit 1
+scripts/install-session.sh -i "$IMG" || exit 1	# /etc/profile: /usr/local/bin on the PATH
 printf 'rm /usr/bin/dsverify\nwrite %s /usr/bin/dsverify\nsif /usr/bin/dsverify mode 0100755\n' "$BIN" | debugfs -w -f - "$IMG" > /dev/null 2>&1
 sync
 debugfs -R "stat /usr/bin/dsverify" "$IMG" 2>/dev/null | grep -q "Size: $(stat -c %s "$BIN")" || { echo "NOT installed: /usr/bin/dsverify"; exit 1; }
