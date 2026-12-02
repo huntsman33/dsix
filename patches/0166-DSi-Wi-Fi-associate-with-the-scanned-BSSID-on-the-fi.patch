@@ -1,0 +1,43 @@
+From 36363ae367d934923c711cb059088f7946db577d Mon Sep 17 00:00:00 2001
+From: dsix <dsix@invalid>
+Date: Wed, 2 Dec 2026 05:09:40 +0000
+Subject: [PATCH] DSi Wi-Fi: associate with the scanned BSSID on the first
+ connect
+
+The timestamped log (0165) from Jack's DSi XL: PMK 1.1 s, the channel
+scan before joining 0.5 s, then 25.7 s inside the firmware from the
+connect command to the connect event. Sending the firmware's default
+foreground scan periods instead of 0xFFFF made no difference (25.75 s
+both times), so that change is dropped. The first attempt with a known
+BSSID now also sets ASSOC_POLICY_USER (connect control flag 0x0001);
+the retry after 30 s uses 0x20 alone, which is known to join.
+---
+ linux-2.6.x/arch/arm/mach-nds/dsiwifi.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c b/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
+index 0f576ec44..c818339ff 100644
+--- a/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
++++ b/linux-2.6.x/arch/arm/mach-nds/dsiwifi.c
+@@ -1154,6 +1154,18 @@ static noinline void do_connect(void)
+ 	}
+ 	memcpy(b + 42, n->bssid, 6);
+ 	b[48] = 0x20;
++	/*
++	 * The firmware takes 25.7 s from this command to the connect event, both times measured on Jack's DSi XL (timestamped logs,
++	 * 2026-12-02), and the foreground scan periods made no difference (0xFFFF and the firmware defaults: 25.75 s each). On the first
++	 * attempt with a known BSSID, also set ASSOC_POLICY_USER (0x0001): associate with that BSSID instead of choosing one itself. A
++	 * retry 30 s later uses the flags that are known to join (0x20 only).
++	 */
++	if (conn_tries <= 1 && n->channel) {
++		b[48] |= 0x01;
++		lg("connect: control flags 0x21 (this BSSID)\n", 0, 0, 0);
++	} else {
++		lg("connect: control flags 0x20\n", 0, 0, 0);
++	}
+ 	mbox_out(1, 1, WMI_CONNECT_CMD, b, 52, &bad);
+ 	lg(bad ? "connect: sending the commands FAILED\n" : "connect: commands sent, waiting for the connect event\n", 0, 0, 0);
+ }
+-- 
+2.43.0
+
