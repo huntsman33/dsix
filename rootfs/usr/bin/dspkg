@@ -17,8 +17,8 @@ FORCE=0
 
 die() { echo "dspkg: $*" >&2; unlock; exit 1; }
 say() { echo "$*"; }
-now() { local u rest; read u rest < /proc/uptime; echo "${u%.*}${u#*.}"; }	# hundredths of a second
-secs() { local cs=$1; [ "$cs" -ge 0 ] || cs=0; echo "$(( cs / 100 )).$(( cs % 100 / 10 ))"; }
+now() { read _nu _nr < /proc/uptime; echo "${_nu%.*}${_nu#*.}"; }	# hundredths of a second
+secs() { _sc=$1; [ "$_sc" -ge 0 ] || _sc=0; echo "$(( _sc / 100 )).$(( _sc % 100 / 10 ))"; }
 
 LOCKED=0
 lock() {
@@ -32,23 +32,22 @@ unlock() { [ "$LOCKED" = 1 ] && rmdir "$VAR/lock" 2>/dev/null; LOCKED=0; rm -rf 
 
 # fetch URL FILE: download with BusyBox wget, print the time it took
 fetch() {
-	local url=$1 out=$2 t0 cs size opt
-	opt=""
-	case "$url" in https://*) opt="--no-check-certificate" ;; esac	# trust comes from the signature, not the certificate
-	rm -f "$out.part"
-	t0=$(now)
-	if ! wget -q $opt -U dspkg -T 60 -O "$out.part" "$url"; then
-		rm -f "$out.part"
-		echo "  FAILED: $url" >&2
+	_fu=$1; _fo=$2; _fp=""
+	case "$_fu" in https://*) _fp="--no-check-certificate" ;; esac	# trust comes from the signature, not the certificate
+	rm -f "$_fo.part"
+	_ft=$(now)
+	if ! wget -q $_fp -U dspkg -T 60 -O "$_fo.part" "$_fu"; then
+		rm -f "$_fo.part"
+		echo "  FAILED: $_fu" >&2
 		return 1
 	fi
-	cs=$(( $(now) - t0 ))
-	mv "$out.part" "$out"
-	size=$(wc -c < "$out" | tr -d ' ')
-	if [ "$cs" -gt 0 ]; then
-		say "  ${url##*/}: $size bytes in $(secs $cs) s ($(( size * 100 / 1024 / cs )) KB/s)"
+	_fc=$(( $(now) - _ft ))
+	mv "$_fo.part" "$_fo"
+	_fs=$(wc -c < "$_fo" | tr -d ' ')
+	if [ "$_fc" -gt 0 ]; then
+		say "  ${_fu##*/}: $_fs bytes in $(secs $_fc) s ($(( _fs * 100 / 1024 / _fc )) KB/s)"
 	else
-		say "  ${url##*/}: $size bytes"
+		say "  ${_fu##*/}: $_fs bytes"
 	fi
 }
 
@@ -58,9 +57,8 @@ sources() { [ -f "$ETC/sources" ] || die "no $ETC/sources"; awk '!/^[ \t]*(#|$)/
 # The index: "pkg NAME VERSION SIZE SHA256 ISIZE-KB RAM-KB DEPENDS DESCRIPTION..." lines, plus "serial N".
 # avail: every package line of every source's index, prefixed with the source's name and URL, first source first.
 avail() {
-	local name url key
-	sources | while read name url key; do
-		[ -f "$LISTS/$name.index" ] && awk -v s="$name" -v u="$url" '$1 == "pkg" { $1 = ""; print s, u $0 }' "$LISTS/$name.index"
+	sources | while read _an _au _ak; do
+		[ -f "$LISTS/$_an.index" ] && awk -v s="$_an" -v u="$_au" '$1 == "pkg" { $1 = ""; print s, u $0 }' "$LISTS/$_an.index"
 	done
 }
 # lookup NAME: "SOURCE URL NAME VERSION SIZE SHA ISIZE RAM DEPENDS DESC..." of the first source that has it
@@ -68,7 +66,7 @@ lookup() { avail | awk -v n="$1" '$3 == n { print; exit }'; }
 installed_version() { [ -f "$DB/$1.control" ] && awk '$1 == "version" { print $2 }' "$DB/$1.control"; }
 
 cmd_update() {
-	local name url key t ok=0 bad=0 old new
+	ok=0; bad=0
 	lock
 	which dsverify > /dev/null || die "dsverify is missing (scripts/build-tools.sh installs it into /usr/bin)"
 	sources > /dev/null
@@ -105,7 +103,7 @@ EOF
 }
 
 cmd_list() {
-	local which=${1:-all} f n
+	which=${1:-all}
 	case "$which" in
 	installed|-i)
 		for f in "$DB"/*.control; do
@@ -127,7 +125,6 @@ cmd_search() {
 }
 
 cmd_info() {
-	local l
 	[ -n "$1" ] || die "usage: dspkg info NAME"
 	l=$(lookup "$1")
 	if [ -n "$l" ]; then
@@ -152,21 +149,18 @@ cmd_files() {
 disk_free() { df "${ROOT:-/}" 2>/dev/null | awk 'END { print $(NF - 2) }'; }
 ram_free() { awk '$1 == "MemFree:" || $1 == "Cached:" { k += $2 } END { print k + 0 }' /proc/meminfo; }
 
-# deps_of NAME: the install order for NAME (dependencies first), packages not yet installed or out of date
+# resolve NAME: adds to $ORDER the install order for NAME (dependencies first), packages not yet installed or out of date
 RESOLVING=""
-resolve() {
-	local n=$1 l d v
-	case " $RESOLVING " in *" $n "*) return 0 ;; esac
-	RESOLVING="$RESOLVING $n"
-	l=$(lookup "$n")
-	[ -n "$l" ] || die "no package $n (dspkg update?)"
-	set -- $l
-	d=$9; v=$4
-	if [ "$d" != "-" ]; then
-		for d in $(echo "$d" | tr , ' '); do resolve "$d"; done
+resolve() {	# (no "local": hush on NOMMU refuses it in re-run subshells, so this keeps its state in "$@")
+	case " $RESOLVING " in *" $1 "*) return 0 ;; esac
+	RESOLVING="$RESOLVING $1"
+	set -- "$1" $(lookup "$1")	# $1 NAME, then SOURCE URL NAME VERSION SIZE SHA ISIZE RAM DEPENDS...: $5 version, ${10} depends
+	[ -n "$2" ] || die "no package $1 (dspkg update?)"
+	if [ "${10}" != "-" ]; then
+		for _rd in $(echo "${10}" | tr , ' '); do resolve "$_rd"; done
 	fi
-	[ "$(installed_version $n)" = "$v" ] && [ "$REINSTALL" != 1 ] && return 0
-	ORDER="$ORDER $n"
+	[ "$(installed_version $1)" = "$5" ] && [ "$REINSTALL" != 1 ] && return 0
+	ORDER="$ORDER $1"
 }
 
 # lists LISTING FILES DIRS: the files/links and the directories (with every parent below usr/local or opt) of a package, as
@@ -213,7 +207,7 @@ check_paths() {
 }
 
 install_one() {
-	local n=$1 l src url ver size sha isize ram deps file old f
+	n=$1
 	l=$(lookup "$n")
 	set -- $l
 	src=$1; url=$2; ver=$4; size=$5; sha=$6; isize=$7; ram=$8; deps=$9
@@ -272,7 +266,6 @@ install_one() {
 }
 
 cmd_install() {
-	local n
 	[ -n "$1" ] || die "usage: dspkg install NAME..."
 	lock
 	ORDER=""
@@ -287,7 +280,7 @@ cmd_install() {
 KEEP=" /usr /usr/local /usr/local/bin /usr/local/sbin /usr/local/lib /usr/local/share /usr/local/etc /usr/local/games /opt "
 
 remove_one() {
-	local n=$1 f d c
+	n=$1
 	[ -f "$DB/$n.control" ] || die "$n is not installed"
 	c=0
 	while read -r f; do
@@ -304,7 +297,6 @@ remove_one() {
 }
 
 cmd_remove() {
-	local n f u
 	[ -n "$1" ] || die "usage: dspkg remove NAME..."
 	lock
 	for n; do
@@ -322,7 +314,6 @@ cmd_remove() {
 }
 
 cmd_upgrade() {
-	local f n v a
 	lock
 	ORDER=""
 	for f in "$DB"/*.control; do
@@ -364,7 +355,7 @@ while [ $# -gt 0 ]; do
 	*) break ;;
 	esac
 done
-trap 'unlock; exit 1' INT TERM
+trap 'unlock; exit 1' INT TERM HUP PIPE
 c=$1; [ $# -gt 0 ] && shift
 case "$c" in
 update) cmd_update ;;
