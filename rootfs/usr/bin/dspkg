@@ -1,0 +1,380 @@
+#!/bin/hush
+# dspkg: the DSi package manager (docs/DSPKG.md).
+# Packages come from the sources in /etc/dspkg/sources (GitHub Releases over HTTPS, or a PC over HTTP). Trust comes from the index:
+# it must carry a good Ed25519 signature (dsverify) by the source's key in /etc/dspkg/keys/, and every package must match the
+# SHA-256 the index gives for it. BusyBox wget does not check TLS certificates, so the signature is what matters.
+# Packages install only under /usr/local and /opt; /var/lib/dspkg/installed/NAME.files lists every file, so remove leaves nothing.
+# hush, not /bin/sh (the ROM's /bin/sh is BusyBox 1.00 msh, without functions or $(( ))).
+VERSION=1
+ETC=${DSPKG_ETC:-/etc/dspkg}
+VAR=${DSPKG_VAR:-/var/lib/dspkg}
+ROOT=${DSPKG_ROOT:-}			# install root; empty = /. Tests on a PC set it.
+LISTS=$VAR/lists
+DB=$VAR/installed
+CACHE=$VAR/cache
+STAGE=$VAR/stage
+FORCE=0
+
+die() { echo "dspkg: $*" >&2; unlock; exit 1; }
+say() { echo "$*"; }
+now() { local u rest; read u rest < /proc/uptime; echo "${u%.*}${u#*.}"; }	# hundredths of a second
+secs() { local cs=$1; [ "$cs" -ge 0 ] || cs=0; echo "$(( cs / 100 )).$(( cs % 100 / 10 ))"; }
+
+LOCKED=0
+lock() {
+	mkdir -p "$VAR" "$LISTS" "$DB" "$CACHE" || die "can't create $VAR"
+	if ! mkdir "$VAR/lock" 2>/dev/null; then
+		die "$VAR/lock exists: another dspkg is running (if not, rmdir $VAR/lock)"
+	fi
+	LOCKED=1
+}
+unlock() { [ "$LOCKED" = 1 ] && rmdir "$VAR/lock" 2>/dev/null; LOCKED=0; rm -rf "$STAGE"; }
+
+# fetch URL FILE: download with BusyBox wget, print the time it took
+fetch() {
+	local url=$1 out=$2 t0 cs size opt
+	opt=""
+	case "$url" in https://*) opt="--no-check-certificate" ;; esac	# trust comes from the signature, not the certificate
+	rm -f "$out.part"
+	t0=$(now)
+	if ! wget -q $opt -U dspkg -T 60 -O "$out.part" "$url"; then
+		rm -f "$out.part"
+		echo "  FAILED: $url" >&2
+		return 1
+	fi
+	cs=$(( $(now) - t0 ))
+	mv "$out.part" "$out"
+	size=$(wc -c < "$out" | tr -d ' ')
+	if [ "$cs" -gt 0 ]; then
+		say "  ${url##*/}: $size bytes in $(secs $cs) s ($(( size * 100 / 1024 / cs )) KB/s)"
+	else
+		say "  ${url##*/}: $size bytes"
+	fi
+}
+
+# sources: lines "NAME URL KEY" from /etc/dspkg/sources
+sources() { [ -f "$ETC/sources" ] || die "no $ETC/sources"; awk '!/^[ \t]*(#|$)/ && NF >= 3 { print $1, $2, $3 }' "$ETC/sources"; }
+
+# The index: "pkg NAME VERSION SIZE SHA256 ISIZE-KB RAM-KB DEPENDS DESCRIPTION..." lines, plus "serial N".
+# avail: every package line of every source's index, prefixed with the source's name and URL, first source first.
+avail() {
+	local name url key
+	sources | while read name url key; do
+		[ -f "$LISTS/$name.index" ] && awk -v s="$name" -v u="$url" '$1 == "pkg" { $1 = ""; print s, u $0 }' "$LISTS/$name.index"
+	done
+}
+# lookup NAME: "SOURCE URL NAME VERSION SIZE SHA ISIZE RAM DEPENDS DESC..." of the first source that has it
+lookup() { avail | awk -v n="$1" '$3 == n { print; exit }'; }
+installed_version() { [ -f "$DB/$1.control" ] && awk '$1 == "version" { print $2 }' "$DB/$1.control"; }
+
+cmd_update() {
+	local name url key t ok=0 bad=0 old new
+	lock
+	which dsverify > /dev/null || die "dsverify is missing (scripts/build-tools.sh installs it into /usr/bin)"
+	sources > /dev/null
+	while read name url key; do
+		say "$name: $url"
+		t=$LISTS/$name.new
+		if ! fetch "$url/INDEX" "$t" || ! fetch "$url/INDEX.sig" "$t.sig"; then
+			echo "$name: download failed, keeping the old index" >&2; bad=$(( bad + 1 )); continue
+		fi
+		if [ ! -f "$ETC/keys/$key.pub" ]; then
+			echo "$name: no key $ETC/keys/$key.pub" >&2; bad=$(( bad + 1 )); rm -f "$t" "$t.sig"; continue
+		fi
+		t0=$(now)
+		if ! dsverify "$ETC/keys/$key.pub" "$t.sig" "$t"; then
+			echo "$name: BAD SIGNATURE, index rejected" >&2; bad=$(( bad + 1 )); rm -f "$t" "$t.sig"; continue
+		fi
+		say "  signature good ($(secs $(( $(now) - t0 ))) s)"
+		# refuse an older index than the one we have (a replayed old index could hold old, vulnerable packages)
+		new=$(awk '$1 == "serial" { print $2; exit }' "$t")
+		old=0
+		[ -f "$LISTS/$name.index" ] && old=$(awk '$1 == "serial" { print $2; exit }' "$LISTS/$name.index")
+		if [ -z "$new" ] || [ "${new:-0}" -lt "${old:-0}" ]; then
+			echo "$name: index serial ${new:-none} is older than the one we have ($old): rejected" >&2
+			bad=$(( bad + 1 )); rm -f "$t" "$t.sig"; continue
+		fi
+		mv "$t" "$LISTS/$name.index"; mv "$t.sig" "$LISTS/$name.index.sig"
+		say "  $(awk '$1 == "pkg"' "$LISTS/$name.index" | wc -l | tr -d ' ') packages (serial $new)"
+		ok=$(( ok + 1 ))
+	done <<EOF
+$(sources)
+EOF
+	unlock
+	[ "$bad" = 0 ] || exit 1
+}
+
+cmd_list() {
+	local which=${1:-all} f n
+	case "$which" in
+	installed|-i)
+		for f in "$DB"/*.control; do
+			[ -f "$f" ] || continue
+			awk '$1 == "name" { n = $2 } $1 == "version" { v = $2 } $1 == "description" { $1 = ""; d = $0 } END { printf "%-14s %-10s%s\n", n, v, d }' "$f"
+		done ;;
+	*)
+		avail | awk '!seen[$3]++ { d = ""; for (i = 10; i <= NF; i++) d = d " " $i; printf "%-14s %-10s %5d KB%s\n", $3, $4, ($5 + 1023) / 1024, d }' |
+		while read -r line; do
+			n=${line%% *}
+			if [ -f "$DB/$n.control" ]; then echo "$line [installed $(installed_version $n)]"; else echo "$line"; fi
+		done ;;
+	esac
+}
+
+cmd_search() {
+	[ -n "$1" ] || die "usage: dspkg search WORD"
+	cmd_list | awk -v w="$1" 'index(tolower($0), tolower(w))'
+}
+
+cmd_info() {
+	local l
+	[ -n "$1" ] || die "usage: dspkg info NAME"
+	l=$(lookup "$1")
+	if [ -n "$l" ]; then
+		echo "$l" | awk '{ d = ""; for (i = 10; i <= NF; i++) d = d " " $i
+			print "name:        " $3; print "version:     " $4; print "source:      " $1 " (" $2 ")"
+			print "download:    " $5 " bytes"; print "installed:   " $7 " KB on disk"; print "RAM:         " ($8 ? $8 " KB" : "unknown")
+			print "depends:     " $9; print "sha256:      " $6; print "description:" d }'
+	fi
+	if [ -f "$DB/$1.control" ]; then
+		echo "installed:   version $(installed_version $1), $(wc -l < "$DB/$1.files" | tr -d ' ') files"
+	elif [ -z "$l" ]; then
+		die "no package $1 (dspkg update?)"
+	fi
+}
+
+cmd_files() {
+	[ -f "$DB/$1.files" ] || die "$1 is not installed"
+	cat "$DB/$1.files"
+}
+
+# free KB on the file system that holds the install root, and RAM that could be had (MemFree + Cached)
+disk_free() { df "${ROOT:-/}" 2>/dev/null | awk 'END { print $(NF - 2) }'; }
+ram_free() { awk '$1 == "MemFree:" || $1 == "Cached:" { k += $2 } END { print k + 0 }' /proc/meminfo; }
+
+# deps_of NAME: the install order for NAME (dependencies first), packages not yet installed or out of date
+RESOLVING=""
+resolve() {
+	local n=$1 l d v
+	case " $RESOLVING " in *" $n "*) return 0 ;; esac
+	RESOLVING="$RESOLVING $n"
+	l=$(lookup "$n")
+	[ -n "$l" ] || die "no package $n (dspkg update?)"
+	set -- $l
+	d=$9; v=$4
+	if [ "$d" != "-" ]; then
+		for d in $(echo "$d" | tr , ' '); do resolve "$d"; done
+	fi
+	[ "$(installed_version $n)" = "$v" ] && [ "$REINSTALL" != 1 ] && return 0
+	ORDER="$ORDER $n"
+}
+
+# lists LISTING FILES DIRS: the files/links and the directories (with every parent below usr/local or opt) of a package, as
+# absolute paths, from its "tar -tv" listing
+lists() {
+	awk -v F="$2" -v D="$3" '
+	{
+		t = substr($1, 1, 1); p = $6; for (i = 7; i <= NF && $i != "->"; i++) p = p " " $i
+		sub(/^\.\//, "", p); sub(/\/$/, "", p)
+		if (p == "CONTROL" || p == "" || p == ".") next
+		if (t == "d") dirs["/" p] = 1; else print "/" p > F
+		n = split(p, a, "/"); q = ""
+		for (i = 1; i < n; i++) { q = q "/" a[i]; dirs[q] = 1 }
+	}
+	END { for (d in dirs) print d > D; close(F); close(D) }' "$1"
+	touch "$2" "$3"
+	sort -o "$2" "$2"; sort -o "$3" "$3"
+}
+
+# conflicts NAME FILES: "PATH OWNER" for each new file that another package owns, "PATH -" for files no package owns (the
+# caller checks whether those exist); files NAME itself owns are left out
+conflicts() {
+	( cd "$DB" && for f in *.files; do [ -f "$f" ] && awk -v o="${f%.files}" '{ print o, $0 }' "$f"; done ) |
+	awk -v me="$1" 'FILENAME == "-" { if ($1 == me) mine[$2] = 1; else owner[$2] = $1; next }
+		{ if ($0 in mine) next; print $0, ($0 in owner ? owner[$0] : "-") }' - "$2"
+}
+
+# check_paths LISTING: every entry of "tar -tvzf" output must be under usr/local/ or opt/ (or be CONTROL), without "..",
+# and links may only point inside their own directory
+check_paths() {
+	awk '
+	{
+		t = substr($1, 1, 1); p = $6; for (i = 7; i <= NF && $i != "->"; i++) p = p " " $i
+		tgt = ""; if ($i == "->") for (j = i + 1; j <= NF; j++) tgt = tgt (j > i + 1 ? " " : "") $j
+		sub(/^\.\//, "", p)
+		if (p == "CONTROL" || p == "" || p == "." || p == "usr/" || p == "usr" || p == "opt/" || p == "opt") next
+		if (p ~ /(^|\/)\.\.(\/|$)/ || p ~ /^\//) { print "bad path: " p; bad = 1; next }
+		if (p !~ /^(usr\/local|opt)(\/|$)/) { print "outside /usr/local and /opt: " p; bad = 1; next }
+		if (tgt != "" && t != "l") { print "hard link: " p; bad = 1; next }
+		if (t == "l" && (tgt ~ /\// || tgt == ".." || tgt == "")) { print "link out of its directory: " p " -> " tgt; bad = 1; next }
+		if (t != "-" && t != "d" && t != "l") { print "not a file, directory or link: " p; bad = 1 }
+	}
+	END { exit bad }'
+}
+
+install_one() {
+	local n=$1 l src url ver size sha isize ram deps file old f
+	l=$(lookup "$n")
+	set -- $l
+	src=$1; url=$2; ver=$4; size=$5; sha=$6; isize=$7; ram=$8; deps=$9
+	file=${n}_$ver.dspkg
+	old=$(installed_version $n)
+	say "$n $ver${old:+ (replacing $old)}: from $src"
+	# room: the download and the unpacked files (plus 10%) on disk; the largest program in RAM
+	f=$(disk_free)
+	if [ -n "$f" ] && [ $(( size / 1024 + isize + isize / 10 + 64 )) -gt "$f" ] && [ "$FORCE" != 1 ]; then
+		die "$n needs about $(( size / 1024 + isize )) KB on disk, $f KB free (-f to try anyway)"
+	fi
+	if [ "${ram:-0}" -gt 0 ] && [ "$ram" -gt "$(ram_free)" ] && [ "$FORCE" != 1 ]; then
+		die "$n needs about $ram KB of RAM to run, $(ram_free) KB free (-f to install anyway)"
+	fi
+	fetch "$url/$file" "$CACHE/$file" || die "download of $file failed"
+	set -- $(sha256sum "$CACHE/$file")
+	if [ "$1" != "$sha" ]; then
+		rm -f "$CACHE/$file"
+		die "$file: SHA-256 does not match the signed index (got $1): not installed"
+	fi
+	tar -tvzf "$CACHE/$file" > "$CACHE/$n.list" || die "$file: not a readable .tar.gz"
+	check_paths < "$CACHE/$n.list" || { rm -f "$CACHE/$file" "$CACHE/$n.list"; die "$file: refused"; }
+	rm -rf "$STAGE"; mkdir -p "$STAGE" || die "can't create $STAGE"
+	tar -xzf "$CACHE/$file" -C "$STAGE" || die "$file: unpacking failed"
+	[ "$(awk '$1 == "name:" || $1 == "Name:" { print $2 }' "$STAGE/CONTROL" 2>/dev/null)" = "$n" ] ||
+		die "$file: its CONTROL does not name $n"
+	# the new file and directory lists, from the listing
+	lists "$CACHE/$n.list" "$CACHE/$n.files.new" "$CACHE/$n.dirs.new"
+	# refuse to overwrite files that belong to other packages or to the system
+	conflicts "$n" "$CACHE/$n.files.new" | while read -r f o; do
+		[ -e "$ROOT$f" ] || [ -L "$ROOT$f" ] || [ "$o" != "-" ] || continue
+		echo "$f already exists$([ "$o" = "-" ] || echo " (it belongs to $o)")"
+	done > "$CACHE/$n.conflicts"
+	if [ -s "$CACHE/$n.conflicts" ]; then
+		cat "$CACHE/$n.conflicts" >&2
+		[ "$FORCE" = 1 ] || die "$n not installed: it would overwrite the files above (-f to overwrite)"
+	fi
+	# copy in, then drop the old version's files that the new one no longer has
+	for d in usr opt; do
+		[ -d "$STAGE/$d" ] || continue
+		mkdir -p "$ROOT/$d" && cp -a "$STAGE/$d" "$ROOT/" || die "copying $n's files failed (disk full?)"
+	done
+	if [ -f "$DB/$n.files" ]; then
+		awk 'NR == FNR { new[$0]; next } !($0 in new)' "$CACHE/$n.files.new" "$DB/$n.files" | while read -r f; do rm -f "$ROOT$f"; done
+		awk 'NR == FNR { new[$0]; next } !($0 in new)' "$CACHE/$n.dirs.new" "$DB/$n.dirs" | sort -r | while read -r d; do
+			case "$KEEP" in *" $d "*) continue ;; esac
+			rmdir "$ROOT$d" 2>/dev/null
+		done
+	fi
+	mv "$CACHE/$n.files.new" "$DB/$n.files"
+	mv "$CACHE/$n.dirs.new" "$DB/$n.dirs"
+	{ echo "name $n"; echo "version $ver"; echo "source $src"; echo "sha256 $sha"; echo "depends $deps"
+	  awk 'tolower($1) == "description:" { $1 = ""; print "description" $0 }' "$STAGE/CONTROL"; } > "$DB/$n.control"
+	rm -rf "$STAGE" "$CACHE/$file" "$CACHE/$n.list" "$CACHE/$n.conflicts"
+	say "  installed: $(wc -l < "$DB/$n.files" | tr -d ' ') files"
+}
+
+cmd_install() {
+	local n
+	[ -n "$1" ] || die "usage: dspkg install NAME..."
+	lock
+	ORDER=""
+	for n; do resolve "$n"; done
+	if [ -z "$ORDER" ]; then say "already installed and up to date: $*"; unlock; return 0; fi
+	say "to install:$ORDER"
+	for n in $ORDER; do install_one "$n"; done
+	unlock
+}
+
+# keep these directories even when a package leaves them empty
+KEEP=" /usr /usr/local /usr/local/bin /usr/local/sbin /usr/local/lib /usr/local/share /usr/local/etc /usr/local/games /opt "
+
+remove_one() {
+	local n=$1 f d c
+	[ -f "$DB/$n.control" ] || die "$n is not installed"
+	c=0
+	while read -r f; do
+		[ -n "$f" ] || continue
+		rm -f "$ROOT$f" && c=$(( c + 1 ))
+	done < "$DB/$n.files"
+	# deepest directories first; rmdir only removes empty ones
+	sort -r "$DB/$n.dirs" 2>/dev/null | while read -r d; do
+		case "$KEEP" in *" $d "*) continue ;; esac
+		rmdir "$ROOT$d" 2>/dev/null
+	done
+	rm -f "$DB/$n.files" "$DB/$n.dirs" "$DB/$n.control"
+	say "removed $n ($c files)"
+}
+
+cmd_remove() {
+	local n f u
+	[ -n "$1" ] || die "usage: dspkg remove NAME..."
+	lock
+	for n; do
+		[ -f "$DB/$n.control" ] || die "$n is not installed"
+		# refuse when another installed package (not being removed too) depends on it
+		for f in "$DB"/*.control; do
+			[ -f "$f" ] || continue
+			u=$(awk '$1 == "name" { n = $2 } $1 == "depends" { d = "," $2 "," } END { print n, d }' "$f")
+			case " $* " in *" ${u%% *} "*) continue ;; esac
+			case "${u#* }" in *",$n,"*) [ "$FORCE" = 1 ] || die "${u%% *} depends on $n (remove it too, or -f)" ;; esac
+		done
+	done
+	for n; do remove_one "$n"; done
+	unlock
+}
+
+cmd_upgrade() {
+	local f n v a
+	lock
+	ORDER=""
+	for f in "$DB"/*.control; do
+		[ -f "$f" ] || continue
+		n=$(awk '$1 == "name" { print $2 }' "$f")
+		a=$(lookup "$n")
+		[ -n "$a" ] || continue
+		set -- $a
+		[ "$4" = "$(installed_version $n)" ] || resolve "$n"
+	done
+	if [ -z "$ORDER" ]; then say "everything is up to date"; unlock; return 0; fi
+	say "to upgrade:$ORDER"
+	for n in $ORDER; do install_one "$n"; done
+	unlock
+}
+
+usage() {
+	cat <<EOF
+dspkg $VERSION: the DSi package manager
+  dspkg update             fetch the package lists (signature checked)
+  dspkg list [installed]   available (or installed) packages
+  dspkg search WORD        packages whose name or description has WORD
+  dspkg info NAME          details of a package
+  dspkg install NAME...    download, check and install (with dependencies)
+  dspkg remove NAME...     remove every file a package installed
+  dspkg upgrade            install newer versions of installed packages
+  dspkg files NAME         the files a package installed
+Options before the command: -f  force (disk/RAM checks, file conflicts, dependencies)
+                            -r  reinstall even when up to date
+Sources: $ETC/sources   keys: $ETC/keys/   state: $VAR
+EOF
+}
+
+REINSTALL=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-f) FORCE=1; shift ;;
+	-r) REINSTALL=1; shift ;;
+	*) break ;;
+	esac
+done
+trap 'unlock; exit 1' INT TERM
+c=$1; [ $# -gt 0 ] && shift
+case "$c" in
+update) cmd_update ;;
+list) cmd_list "$@" ;;
+search) cmd_search "$@" ;;
+info|show) cmd_info "$@" ;;
+install) cmd_install "$@" ;;
+remove|uninstall) cmd_remove "$@" ;;
+upgrade) cmd_upgrade ;;
+files) cmd_files "$@" ;;
+version|--version) echo "dspkg $VERSION" ;;
+*) usage; [ -z "$c" ] || [ "$c" = help ] || [ "$c" = -h ] ;;
+esac

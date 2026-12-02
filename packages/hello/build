@@ -1,0 +1,8 @@
+# Sourced by scripts/build-packages.sh in the build container, in a copy of this folder: $CC compiles for the DSi
+# (flat binaries; $CFLAGS and $LDFLAGS are the DSi's), and the package's files go under root/.
+set -e
+$CC $CFLAGS -c hello.c -o hello.o
+$CC $LDFLAGS -Wl,-elf2flt="-r -s 8192" hello.o -o hello -lc -lgcc
+mkdir -p root/usr/local/bin root/usr/local/share/hello
+cp hello root/usr/local/bin/hello
+echo "hello: the first dspkg test package. Remove it with: dspkg remove hello" > root/usr/local/share/hello/README

@@ -1,0 +1,4 @@
+Name: hello
+Version: 1.0
+Depends:
+Description: Says hello from the DSi (the first dspkg test package)

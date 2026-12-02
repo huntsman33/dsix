@@ -83,6 +83,9 @@ scripts/install-apps.sh -i "$IMG"
 scripts/install-session.sh -i "$IMG"
 scripts/install-rootfs-files.sh -i "$IMG"
 scripts/build-tools.sh -i "$IMG"
+step "dspkg packages (out/packages; signed and published by the workflow's packages job)"
+scripts/build-packages.sh > out/logs/packages.log 2>&1 || { tail -30 out/logs/packages.log; exit 1; }
+cat out/logs/packages.log
 scripts/fix-stacks.sh -i "$IMG"
 scripts/install-terminfo.sh -i "$IMG"
 scripts/set-timezone.sh -i "$IMG" --if-missing
@@ -91,6 +94,9 @@ scripts/rootfs-check.sh "$IMG"
 cp "$ROM" $A/
 cp out/dsi-mode/dslinux-dsimode-$TAG-uc2.nds $A/ 2>/dev/null || true
 cp out/logs/dsi-build.log $A/build.log
+mkdir -p $A/tools $A/packages
+cp out/tools/dsverify $A/tools/	# for scripts/install-dspkg.sh on a card that keeps its own ROOTFS.IMG
+cp out/packages/* $A/packages/
 
 step "dsisd.img (SD card image for melonDS DSi mode: MBR, FAT32 with 32 KiB clusters, the same linux/ folder)"
 scripts/make-sd-image.sh $A/dsisd.img 2200 $A

@@ -4,16 +4,22 @@
 #   memreport  where the RAM goes: per process, free memory by block size, the largest free block
 #   httpdate   the clock from the network over HTTP, the time zone, the DSi's clock chip (the Wi-Fi window and /boot/rc run it)
 #   dsautolog  saves the card log when something changed (/boot/rc starts it instead of the /boot/autolog shell loop)
+#   dsverify   checks Ed25519 signatures for dspkg (source in tools/dsverify/, with Monocypher; docs/DSPKG.md)
 # Usage: scripts/build-tools.sh [-i ROOTFS.IMG]     (release.sh runs it)
 . "$(dirname "$0")/card.sh"
 if [ "$1" = "-i" ]; then IMG="$2"; shift 2; fi
 cd "$(dirname "$0")/.."
-TOOLS="dsfetch memreport httpdate dsautolog"
+VTOOLS="dsfetch memreport httpdate dsautolog"	# sources in the patched tree
+TOOLS="$VTOOLS dsverify"
 mkdir -p out/tools
-for t in $TOOLS; do cp work/dslinux/vendors/Nintendo/DSI/$t.c out/tools/; done
+for t in $VTOOLS; do cp work/dslinux/vendors/Nintendo/DSI/$t.c out/tools/; done
+cp tools/dsverify/dsverify.c tools/dsverify/monocypher.c tools/dsverify/monocypher.h out/tools/
 scripts/in-container.sh 'export ROOTDIR=/work CONFIG_LIBCDIR=uClibc CONFIG_DEFAULTS_LIBC_UCLIBC=y; CCF="/work/tools/ucfront-gcc arm-linux-elf-gcc"; cd /out/tools &&
 CF="-O2 -fomit-frame-pointer -fno-common -mswp-byte-writes -DCONFIG_NDS_ROM8BIT -mcpu=arm946e-s -mfpu=fpe3 -DEMBED -D__PIC__ -fpic -msingle-pic-base -Dlinux -D__linux__ -Dunix -D__uClinux__ -w" &&
-for t in '"$TOOLS"'; do $CCF $CF -c $t.c -o $t.o && $CCF -O2 -mcpu=arm946e-s -mfpu=fpe3 -D__PIC__ -fpic -msingle-pic-base -Wl,-elf2flt="-r -s 8192" $t.o -o $t -lc -lgcc || exit 1; done' || { echo "build failed"; exit 1; }
+LF="-O2 -mcpu=arm946e-s -mfpu=fpe3 -D__PIC__ -fpic -msingle-pic-base" &&
+for t in '"$VTOOLS"'; do $CCF $CF -c $t.c -o $t.o && $CCF $LF -Wl,-elf2flt="-r -s 8192" $t.o -o $t -lc -lgcc || exit 1; done &&
+$CCF $CF -std=gnu99 -c monocypher.c -o monocypher.o && $CCF $CF -std=gnu99 -c dsverify.c -o dsverify.o &&
+$CCF $LF -Wl,-elf2flt="-r -s 16384" dsverify.o monocypher.o -o dsverify -lc -lgcc' || { echo "build failed"; exit 1; }
 [ -f "$IMG" ] || { echo "built out/tools: $TOOLS (card not mounted: not installed)"; exit 0; }
 scripts/rootfs-check.sh "$IMG" > /dev/null || { echo "image has errors: scripts/rootfs-check.sh -y first"; exit 1; }
 : > out/tools/cmds
