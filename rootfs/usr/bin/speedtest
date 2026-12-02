@@ -1,14 +1,15 @@
-#!/bin/hush
+#!/bin/hush --
 # speedtest: times an HTTP download and prints the speed (BusyBox has no `time`, so it uses /proc/uptime).
 # hush, not /bin/sh: /bin/sh is the ROM's BusyBox 1.00 msh (no functions, no $(( ))). The ROM's old BusyBox has no wget, so
 # wget is the /bin link to BusyBox 1.36.1 (bb itself refuses "bb wget": it takes its applet from the name it is called by).
-# Usage: speedtest [-s | -l | URL [BYTES]]
+# The "--" above stops hush reading the script's own options (speedtest -l failed with "illegal option -- l" without it).
+# Usage: speedtest [-s | -l | URL [BYTES]]   (s and l work without the dash too)
 #   -s  1 MB test (the default)   -l  10 MB test: less of it is spent ramping up, so it shows the steady speed
 #   Files from thinkbroadband (tele2's did not answer from Australia; thinkbroadband refuses the name "Wget", hence -U).
 TB=http://ipv4.download.thinkbroadband.com
 case "$1" in
--l) URL=$TB/10MB.zip; BYTES=10485760 ;;
--s|"") URL=$TB/1MB.zip; BYTES=1048576 ;;
+-l|l) URL=$TB/10MB.zip; BYTES=10485760 ;;
+-s|s|"") URL=$TB/1MB.zip; BYTES=1048576 ;;
 -*) echo "usage: speedtest [-s | -l | URL [BYTES]]   -s 1 MB (default), -l 10 MB"; exit 1 ;;
 *) URL=$1; BYTES=${2:-1048576} ;;
 esac
