@@ -1,9 +1,9 @@
 # dspkg: the DSi package manager
 
-**Status (2026-12-02):** first version. Tested on a PC against BusyBox 1.36.1 (`ash`, `wget`, `tar`, `sha256sum`, `awk`) and a
-local HTTP server: install with a dependency, remove, upgrade, file conflicts, tampered packages, bad signatures, an older index
-and packages with paths outside `/usr/local` and `/opt` all behave as below. **Not yet run on the console**, and HTTPS from the DSi
-(BusyBox TLS on the 134 MHz ARM9) is not measured yet.
+**Status (2026-12-02): works on Jack's DSi XL.** `dspkg update` (HTTPS from GitHub, signature checked), `dspkg install hello`,
+`hello` and `dspkg remove hello` (nothing left behind) all passed on the console. Console fixes found on the way: BusyBox TLS needs
+`-mstructure-size-boundary=8` (scripts/bb-cc.sh), hush on NOMMU refuses `local` in re-run subshells, `/` is the read-only ROM
+(ROOTFS.IMG is at `/media/linux`, `/usr` links into it), and `/etc/profile` now puts `/usr/local/bin` on the PATH.
 
 ```
 dspkg update             fetch the package lists (signature checked)
