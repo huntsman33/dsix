@@ -82,6 +82,7 @@ stub() {	# file function return-type args (prototype text)
 	echo "-- $_f: $2 fails with ENOSYS"
 }
 stub renameat renameat "#include <stdio.h>" "int renameat(int oldfd, const char *old, int newfd, const char *new)"
+stub sync_file_range sync_file_range "#include <fcntl.h>" "int sync_file_range(int fd, __off64_t offset, __off64_t nbytes, unsigned int flags)"
 
 echo "== checks"
 grep -n "ALIGN_64BIT\|DSIX_EABI" $A/bits/uClibc_arch_features.h | sed 's/^/   /' || true
