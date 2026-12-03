@@ -48,7 +48,8 @@ typedef struct {
 	const char *proxy_host;		/* CONNECT proxy for https (testing on a PC), or NULL */
 	unsigned proxy_port;
 	const char *roots_file;		/* PEM roots, read the first time a chain must be checked (hc_load_roots reads now) */
-	unsigned long min_time;		/* certificates are checked as of max(now, min_time): a clock left at 1970 can't pass expired ones */
+	unsigned long min_time;
+	volatile int *cancel;		/* when set and *cancel becomes non-zero, a wait cut short by a signal fails the request */		/* certificates are checked as of max(now, min_time): a clock left at 1970 can't pass expired ones */
 
 	/* state */
 	br_x509_trust_anchor *ta;

@@ -124,6 +124,12 @@ built by `scripts/modern/build-toolchain.sh` on the host (no Docker) and in CI (
 
 ## Phase 5: Claude API command-line client
 
+**Status (2026-12-03): built, host-tested, waiting for the console test.** `claude` ([docs/CLAUDE-CLI.md](docs/CLAUDE-CLI.md)) is a
+dspkg package (`dspkg install claude`). Claude can write, edit and run scripts in `/home/claude` as tool calls, and the user
+opens them in vi with `/edit`. Commands run as an unprivileged sandbox user (the kernel refuses writes to the root-owned
+system), file tools are confined to the workspace, and anything outside it asks first. The API key lives root-only in
+`/var/lib/claude/api-key` (`scripts/install-claude-key.sh`). Voice input is left for later (a hook in the input code).
+
 A small C program, built with the Phase 4 toolchain, that talks to the Claude API over HTTPS from the DSi. It reuses dsget's
 HTTP/1.1 and TLS client (`tools/dsget/https.c`, BearSSL, certificate checks, keep-alive, session resumption).
 

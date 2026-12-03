@@ -96,6 +96,10 @@ jobs:
       - name: Tests under qemu-arm
         run: scripts/modern/test-qemu.sh
 
+      # the Claude CLI on the runner, against a stand-in for the API (docs/CLAUDE-CLI.md, Testing); root for the sandbox user
+      - name: Claude CLI host tests
+        run: sudo tools/claude/test/run-tests.sh
+
       - name: Packages
         run: |
           scripts/build-packages.sh --modern 2>&1 | tee work/modern/logs/packages.log

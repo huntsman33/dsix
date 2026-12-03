@@ -7,7 +7,13 @@ cd $V
 make allnoconfig > /dev/null
 { grep -v "^CONFIG_EXTRA_CFLAGS=" "$DSIX_ROOT/scripts/busybox.config"
   echo 'CONFIG_EXTRA_CFLAGS="-Dre_exec=bb_re_exec"'
-  echo 'CONFIG_STATIC=y'; } > ../fragment.config
+  echo 'CONFIG_STATIC=y'
+  # vi, for the Claude CLI's /edit (docs/CLAUDE-CLI.md): busybox-modern vi FILE. Not in the ROM's BusyBox.
+  for o in VI FEATURE_VI_COLON FEATURE_VI_COLON_EXPR FEATURE_VI_YANKMARK FEATURE_VI_SEARCH FEATURE_VI_USE_SIGNALS \
+	FEATURE_VI_DOT_CMD FEATURE_VI_READONLY FEATURE_VI_SETOPTS FEATURE_VI_SET FEATURE_VI_WIN_RESIZE FEATURE_VI_ASK_TERMINAL \
+	FEATURE_VI_UNDO FEATURE_VI_UNDO_QUEUE FEATURE_VI_VERBOSE_STATUS; do echo "CONFIG_$o=y"; done
+  echo 'CONFIG_FEATURE_VI_MAX_LEN=4096'
+  echo 'CONFIG_FEATURE_VI_UNDO_QUEUE_MAX=32'; } > ../fragment.config
 while IFS= read -r l; do	# as scripts/build-busybox.sh: each line replaces allnoconfig's line for that option
 	case "$l" in
 	CONFIG_*=*) k=${l%%=*} ;;
@@ -34,4 +40,5 @@ head -c 4 busybox_unstripped | grep -q bFLT || { echo "busybox is not a flat bin
 cd ..
 mkdir -p root/usr/local/bin
 cp $V/busybox_unstripped root/usr/local/bin/busybox-modern
+grep -q '^CONFIG_VI=y' $V/.config || { echo "vi is not in the build"; exit 1; }
 rm -rf $V $V.tar.bz2
