@@ -79,6 +79,21 @@ which system calls 2.6.14 is missing.
 - `posix_fadvise` isn't available (2.6.14's call takes its arguments in a different order).
 - SysV semaphores with more than one operation per `semop` call are untested.
 
-## Console tests
+## Results
 
-Results are recorded here as they come in.
+**CI, 2026-12-03 (qemu-arm 8.2, `-cpu arm946`):** `libc.a` has 224 system call instructions, all old-ABI. abitest passed 28
+of 29 checks; the one failure is epoll, which qemu can't check. cxxtest passed 6 of 6. Package sizes:
+
+| Package | Download | Installed | RAM to run |
+|---|---|---|---|
+| abitest (abitest + cxxtest) | 338 KB | 825 KB | 789 KB (cxxtest, with iostreams) |
+| busybox-modern | 251 KB | 430 KB | 454 KB |
+| dsget-modern | 91 KB | 157 KB | 204 KB |
+
+Getting there took these fixes to uClibc-ng. Its assembly files take their `DO_CALL` from `bits/syscalls.h`, not only
+from `sysdep.h`. `clone.S` writes out its child's exit call. A few functions call newer system calls with no fallback:
+`renameat` and `sync_file_range` now fail with ENOSYS, and `adjtimex` uses the 2.6.14 call. The library must not be built
+as PIC (`DOPIC`) when the programs aren't. qemu only passes six registers through the indirect `sys_syscall`, so calls
+with a constant number use the direct form.
+
+**Console:** not yet run.
