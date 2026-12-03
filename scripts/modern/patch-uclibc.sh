@@ -58,6 +58,12 @@ for f in $(grep -l "DO_CALL" $A/*.S); do
 	sed -i "${n}a #include \"dsix-oabi-call.h\"" "$f"
 	echo "-- $f: old-ABI DO_CALL"
 done
+# clone.S: the child ends with an EABI exit call written out (r7 = __NR_exit, swi 0). Only threads use clone, and there are none.
+if grep -qE "^[[:space:]]*(swi|svc)[[:space:]]+#?0(x0)?[[:space:]]*(@.*)?$" $A/clone.S 2>/dev/null; then
+	grep -nE -B3 "^[[:space:]]*(swi|svc)[[:space:]]+#?0(x0)?[[:space:]]*(@.*)?$" $A/clone.S | sed 's/^/   /'
+	sed -i -E "s/^([[:space:]]*)(swi|svc)[[:space:]]+#?0(x0)?[[:space:]]*(@.*)?$/\1swi SYS_ify(exit)/" $A/clone.S
+	echo "-- $A/clone.S: the child's exit call is old-ABI"
+fi
 if [ -f $A/syscall-eabi.S ]; then
 	cp "$HERE/syscall.S" $A/syscall-eabi.S
 	echo "-- $A/syscall-eabi.S replaced"
