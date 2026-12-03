@@ -232,7 +232,11 @@ install_one() {
 	tar -tvzf "$CACHE/$file" > "$CACHE/$n.list" || die "$file: not a readable .tar.gz"
 	check_paths < "$CACHE/$n.list" || { rm -f "$CACHE/$file" "$CACHE/$n.list"; die "$file: refused"; }
 	rm -rf "$STAGE"; mkdir -p "$STAGE" || die "can't create $STAGE"
+	say "  unpacking"
 	tar -xzf "$CACHE/$file" -C "$STAGE" || die "$file: unpacking failed"
+	# the DSi has 13 MB of RAM and no swap: write unpacked data out now rather than let megabytes of dirty pages pile up
+	rm -f "$CACHE/$file"
+	sync
 	[ "$(awk '$1 == "name:" || $1 == "Name:" { print $2 }' "$STAGE/CONTROL" 2>/dev/null)" = "$n" ] ||
 		die "$file: its CONTROL does not name $n"
 	# the new file and directory lists, from the listing
@@ -252,9 +256,8 @@ install_one() {
 		mkdir -p "$ROOT$d" || die "can't create $d"
 	done < "$CACHE/$n.dirs.new"
 	while read -r f; do
-		rm -f "$ROOT$f.dspkg-new"
-		cp -a "$STAGE$f" "$ROOT$f.dspkg-new" && mv -f "$ROOT$f.dspkg-new" "$ROOT$f" ||
-			{ rm -f "$ROOT$f.dspkg-new"; die "copying $f failed (disk full?)"; }
+		# a rename when the stage and the target are on the same file system (ROOTFS.IMG): no second copy of the data
+		mv -f "$STAGE$f" "$ROOT$f" || die "moving $f into place failed (disk full?)"
 	done < "$CACHE/$n.files.new"
 	if [ -f "$DB/$n.files" ]; then
 		awk 'NR == FNR { new[$0]; next } !($0 in new)' "$CACHE/$n.files.new" "$DB/$n.files" | while read -r f; do rm -f "$ROOT$f"; done
@@ -267,7 +270,8 @@ install_one() {
 	mv "$CACHE/$n.dirs.new" "$DB/$n.dirs"
 	{ echo "name $n"; echo "version $ver"; echo "source $src"; echo "sha256 $sha"; echo "depends $deps"
 	  awk 'tolower($1) == "description:" { $1 = ""; print "description" $0 }' "$STAGE/CONTROL"; } > "$DB/$n.control"
-	rm -rf "$STAGE" "$CACHE/$file" "$CACHE/$n.list" "$CACHE/$n.conflicts"
+	sync
+	rm -rf "$STAGE" "$CACHE/$n.list" "$CACHE/$n.conflicts"
 	say "  installed: $(wc -l < "$DB/$n.files" | tr -d ' ') files"
 }
 
