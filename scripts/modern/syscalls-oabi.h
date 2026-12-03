@@ -31,7 +31,9 @@
 	: "+r" (__r0) : "r" (__r1), "r" (__r2), "r" (__r3), "r" (__r4), "r" (__r5), "r" (__r6),	\
 	  "i" ((name) | 0x900000) : "memory");						\
      (int) __r0; })
-/* the number is only known at run time: the kernel's indirect call sys_syscall (113), r0 = number, r1-r6 = arguments */
+/* the number is only known at run time: the kernel's indirect call sys_syscall (113), r0 = number, r1-r6 = arguments.
+ * uClibc-ng routes most calls through here with constant numbers, which take the direct call instead (__builtin_choose_expr
+ * compiles only the branch it picks, so the "i" constraint never sees a variable). */
 #define __DSIX_S_0
 #define __DSIX_S_1 __r1 = __t0;
 #define __DSIX_S_2 __DSIX_S_1 __r2 = __t1;
@@ -39,11 +41,19 @@
 #define __DSIX_S_4 __DSIX_S_3 __r4 = __t3;
 #define __DSIX_S_5 __DSIX_S_4 __r5 = __t4;
 #define __DSIX_S_6 __DSIX_S_5 __r6 = __t5;
-#define INTERNAL_SYSCALL_NCS(number, err, nr, args...)					\
+#define __DSIX_SYSCALL_INDIRECT(number, nr, args...)					\
   ({ int __n = (int) (number) | 0x900000; __DSIX_T_##nr(args) __DSIX_REGS; __DSIX_S_##nr	\
      __r0 = __n;									\
      __asm__ __volatile__ ("swi	#0x900071	@ sys_syscall"				\
 	: "+r" (__r0) : "r" (__r1), "r" (__r2), "r" (__r3), "r" (__r4), "r" (__r5), "r" (__r6)	\
 	: "memory");									\
      (int) __r0; })
+#ifdef __cplusplus	/* no __builtin_choose_expr in C++ */
+#define INTERNAL_SYSCALL_NCS(number, err, nr, args...) __DSIX_SYSCALL_INDIRECT (number, nr, ##args)
+#else
+#define INTERNAL_SYSCALL_NCS(number, err, nr, args...)					\
+  __builtin_choose_expr (__builtin_constant_p (number),				\
+	INTERNAL_SYSCALL_RAW (number, err, nr, ##args),					\
+	__DSIX_SYSCALL_INDIRECT (number, nr, ##args))
+#endif
 #endif

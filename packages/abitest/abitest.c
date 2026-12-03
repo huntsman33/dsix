@@ -288,13 +288,16 @@ static void t_sockets(const char *host)
 	socklen_t len = sizeof sa;
 	int ok = a >= 0 && b >= 0 && bind(a, (struct sockaddr *)&sa, sizeof sa) == 0 && getsockname(a, (struct sockaddr *)&sa, &len) == 0;
 	char buf[16] = "";
+	const char *step = "socket/bind";
 	if (ok) {
-		ok = sendto(b, "udp!", 4, 0, (struct sockaddr *)&sa, sizeof sa) == 4;
 		struct timeval tv = { 2, 0 };
-		setsockopt(a, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-		ok = ok && recv(a, buf, sizeof buf, 0) == 4 && !memcmp(buf, "udp!", 4);
+		step = "setsockopt";
+		ok = setsockopt(a, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) == 0;
+		if (ok) { step = "sendto"; ok = sendto(b, "udp!", 4, 0, (struct sockaddr *)&sa, sizeof sa) == 4; }
+		if (ok) { step = "recv"; ok = recv(a, buf, sizeof buf, 0) == 4 && !memcmp(buf, "udp!", 4); }
 	}
-	result("udp", ok, "loopback port %d%s", ntohs(sa.sin_port), ok ? "" : strerror(errno));
+	result("udp", ok, "loopback port %d%s%s%s%s", ntohs(sa.sin_port), ok ? "" : ": ", ok ? "" : step, ok ? "" : ": ",
+	       ok ? "" : strerror(errno));
 	if (a >= 0) close(a);
 	if (b >= 0) close(b);
 	if (!host) return;
