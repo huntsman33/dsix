@@ -9,6 +9,7 @@ sees the system calls that kernel really has:
   2. it removes a few that exist in 2.6.14 under the same number with a different meaning or structure size (see STRIP);
   3. it makes __NR_SYSCALL_BASE 0x900000 whatever the ABI, so every __NR_x is the OABI number;
   4. if the 2.6.14 table has no direct socket or SysV IPC calls, it brings back socketcall / ipc, which the EABI headers hide.
+  5. it removes the six-argument calls that 2.6.14 enters without a wrapper (see SIXTH), and brings back socketcall for them.
 Usage: oabi-headers.py CALLS.S UNISTD.H
 """
 import re
@@ -19,6 +20,11 @@ import sys
 #   statfs64, fstatfs64: the kernel checks the size argument against its 84-byte OABI struct; EABI's is 88. Without them
 #   uClibc-ng builds statfs64() from the 32-bit statfs call.
 STRIP = {"arm_fadvise64_64", "statfs64", "fstatfs64"}
+# 2.6.14's vector_swi pushes only the fifth argument (r4); the sixth (r5) reaches the kernel only through a "_wrapper" entry
+# (futex, ipc, mmap2...). sendto and recvfrom have none, so the kernel reads garbage for their address length (EINVAL).
+# 2.6.16 pushes r4 and r5 for every call. Without __NR_sendto/__NR_recvfrom, uClibc-ng uses socketcall (102), which copies all
+# six arguments from memory. Measured on the DSi 2026-12-03: direct sendto to 127.0.0.1 failed with EINVAL.
+SIXTH = {"sendto": 290, "recvfrom": 292}
 
 
 def read_table(path):
@@ -51,7 +57,7 @@ def main(calls, unistd):
 
     def edit(m):
         name, num = m.group(1), int(m.group(2))
-        if num in have and name not in STRIP:
+        if num in have and name not in STRIP and not (name in SIXTH and not table[num].endswith("_wrapper")):
             return m.group(0)
         removed.append("%s(%d)" % (name, num))
         return "/* __NR_%s (%d): not usable on the DSi's 2.6.14 kernel */" % (name, num)
@@ -66,8 +72,12 @@ def main(calls, unistd):
     socket = 281 in have and table[281] == "sys_socket"
     ipc = 298 in have and "sem" in table[298]
     print("direct socket calls (281 socket): %s; direct SysV IPC calls (298): %s" % ("yes" if socket else "NO", "yes" if ipc else "NO"))
-    if not socket:
-        tail += ["/* 2.6.14 has no direct socket calls: use socketcall (102) */", "#undef __NR_socketcall",
+    sixth = [n for n, i in SIXTH.items() if i in have and not table[i].endswith("_wrapper")]
+    if sixth and 102 not in have:
+        sys.exit("2.6.14 table: %s lose their sixth argument and there is no socketcall" % ", ".join(sixth))
+    if not socket or sixth:
+        tail += ["/* socketcall (102): for every socket call if 2.6.14 has no direct ones, else for %s (SIXTH) */"
+                 % ", ".join(sixth or ["all"]), "#undef __NR_socketcall",
                  "#define __NR_socketcall (__NR_SYSCALL_BASE+102)"]
     if not ipc:
         tail += ["/* 2.6.14 has no direct SysV IPC calls: use ipc (117) */", "#undef __NR_ipc", "#define __NR_ipc (__NR_SYSCALL_BASE+117)"]

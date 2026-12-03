@@ -107,16 +107,18 @@ touch calibration.
 
 The 2008 gcc 4.0.4 can't build most modern software, which limits what packages can exist. Details: [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md).
 
-**Status (2026-12-03): built, waiting for the console test.** GCC 15.2 (C, C++), binutils 2.42, elf2flt 2024.02 and uClibc-ng 1.0.57,
+**Status (2026-12-03): runs on the console.** cxxtest passes 6 of 6 on the DSi, and abitest passes 25 of 29. The four failures are fixed in the toolchain or the test (docs/TOOLCHAIN.md, Results). GCC 15.2 (C, C++), binutils 2.42, elf2flt 2024.02 and uClibc-ng 1.0.57,
 built by `scripts/modern/build-toolchain.sh` on the host (no Docker) and in CI (job `modern`, cached).
 
 1. ✓ A modern cross toolchain (GCC + binutils + uClibc-ng + elf2flt) for ARMv5TE, no MMU, flat binaries, in CI.
 2. ABI compatibility with the 2.6.14 kernel. The code is EABI, but the kernel only knows the old ABI, so uClibc-ng is patched to
    make old-ABI system calls, with the old 64-bit argument passing and structure layouts. The headers only offer the system
-   calls in the DSi kernel's own table, and our crt1 aligns the stack for EABI. ✓ under qemu-arm in CI;
-   the console decides (`dspkg install abitest`).
+   calls in the DSi kernel's own table, and our crt1 aligns the stack for EABI. ✓ under qemu-arm in CI and on the console.
+   The console found one thing qemu couldn't: 2.6.14 drops the sixth argument of `sendto`/`recvfrom`, so they now go
+   through `socketcall`.
 3. Packages built with it: `abitest` (with `cxxtest`), `busybox-modern` (BusyBox 1.37.0) and `dsget-modern`. Comparing
-   `dsget-modern -b` with `dsget -b` shows what the new compiler gains for Phase 5's TLS code.
+   `dsget-modern -b` with `dsget -b` shows what the new compiler gains for Phase 5's TLS code. ✓ Public-key operations are
+   about 2× faster (P-256 123 → 57 ms, RSA-2048 verify 74 → 33 ms), and the symmetric ciphers 1.15 to 1.6× faster.
 
 **Done when:** a package built with the modern toolchain runs on the console under the existing kernel.
 

@@ -53,6 +53,7 @@ the program, and adapted where it talks to the kernel (`scripts/modern/patch-ucl
 |---|---|---|---|
 | System call | `swi #0x900000+n` | `swi 0`, number in r7 | All of uClibc-ng's calls use the old form (`syscalls-oabi.h`, the assembly files' old-ABI branches). `syscall()` goes through the kernel's indirect call, `sys_syscall` (`syscall.S`). The build fails if `libc.a` has any EABI call left. |
 | Syscall numbers | 2.6.14's table | everything up to 4.4 | `oabi-headers.py` reads the DSi kernel's own `calls.S` and removes from the headers every call it lacks (`openat`, `pselect6`, `utimensat` and so on), so uClibc-ng falls back to the older calls. |
+| Sixth argument | only r4 is pushed for the kernel; r5 reaches it only through a `_wrapper` entry (`mmap2`, `futex`, `ipc`) | every call gets r4 and r5 (2.6.16 and later) | `sendto` and `recvfrom` have no wrapper, so `oabi-headers.py` removes them and uClibc-ng sends them through `socketcall`, which copies all six arguments. |
 | 64-bit arguments (`pread64`, `ftruncate64`…) | next two registers | an aligned register pair, so a padding register | No padding (`__UCLIBC_SYSCALL_ALIGN_64BIT__` off). |
 | `long long` in structures | 4-byte aligned | 8-byte aligned | `stat64` (the kernel's copy), `flock64` and `epoll_event` get the old layout (packed, 4-byte aligned). |
 | Structure sizes | rounded up to 4 bytes | exact | `uname()` gives the kernel a 392-byte buffer for its 390-byte structure. `struct sembuf` is padded to 8 bytes. |
@@ -76,6 +77,8 @@ which system calls 2.6.14 is missing.
 - No `fork()`, only `vfork()`, as with every no-MMU Linux.
 - System calls newer than 2.6.14 don't exist: `openat()` and friends, `pipe2`, `accept4`, `getrandom`, inotify beyond 2.6.14's.
   Programs that need them fail to link rather than fail at run time.
+- No `epoll`: the DSi's kernel is configured without it (`CONFIG_EPOLL` is off), so `epoll_create` fails with ENOSYS. Use
+  `poll` or `select`. abitest reports it as SKIP.
 - `posix_fadvise` isn't available (2.6.14's call takes its arguments in a different order).
 - SysV semaphores with more than one operation per `semop` call are untested.
 
@@ -96,4 +99,29 @@ from `sysdep.h`. `clone.S` writes out its child's exit call. A few functions cal
 as PIC (`DOPIC`) when the programs aren't. qemu only passes six registers through the indirect `sys_syscall`, so calls
 with a constant number use the direct form.
 
-**Console:** not yet run.
+**Console, 2026-12-03 (Jack's DSi XL, packages from CI run 47110554478):** cxxtest passed 6 of 6, with exceptions,
+iostreams and static constructors all working. abitest passed 25 of 29, or 27 of 31 with `-n github.com`, where DNS and the
+TCP connect over Wi-Fi pass. Each of the four failures has a cause:
+
+| Check | On the DSi | Cause | Fix |
+|---|---|---|---|
+| udp | `sendto: Invalid argument` | 2.6.14 doesn't pass a sixth argument to `sys_sendto` (above). qemu does, so CI missed it. | `sendto`/`recvfrom` go through `socketcall` |
+| statfs | `blocks 0 free 0` | `/tmp` is ramfs, which reports no blocks. The call itself worked. | The check uses `/usr`, which is on the ext2 image |
+| vfork+exec | exit 127 | Run from PATH, `argv[0]` is the bare name, so `execl` couldn't find the program. vfork worked. | `execlp` |
+| epoll | `Function not implemented` | `CONFIG_EPOLL` is off in the kernel | SKIP when the call returns ENOSYS |
+
+`dsget -b` (old toolchain, GCC 4.0.4) against `dsget-modern -b` (GCC 15, same source and flags):
+
+| | old | modern | |
+|---|---|---|---|
+| ChaCha20 | 2032 KB/s | 3184 KB/s | 1.57× |
+| Poly1305 | 992 KB/s | 1314 KB/s | 1.32× |
+| AES-128-CTR (ct) | 486 KB/s | 633 KB/s | 1.30× |
+| GHASH (ctmul32) | 627 KB/s | 816 KB/s | 1.30× |
+| SHA-256 | 2192 KB/s | 2512 KB/s | 1.15× |
+| X25519 | 44.3 ms | 25.2 ms | 1.76× |
+| P-256 key pair | 123.3 ms | 56.6 ms | 2.18× |
+| P-384 multiply | 440.0 ms | 218.0 ms | 2.02× |
+| RSA-2048 verify | 73.5 ms | 33.3 ms | 2.21× |
+
+Public-key operations take about half the time, and that is most of a TLS handshake.

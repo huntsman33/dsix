@@ -36,6 +36,16 @@ static int ctor_ran;
 static __attribute__((constructor)) void ctor(void) { ctor_ran = 1; }	/* .init_array, run by __uClibc_main */
 static char tmpdir[64];
 
+static int skipped;
+
+/* a check that can't run on this kernel (its configuration left the feature out): reported, not counted as a failure */
+static void skip(const char *name, const char *why)
+{
+	printf("%-12s SKIP  %s\n", name, why);
+	fflush(stdout);
+	skipped++;
+}
+
 static void result(const char *name, int ok, const char *fmt, ...)
 {
 	char detail[200] = "";
@@ -158,9 +168,12 @@ static void t_files(void)
 	ok = r == 0 && unlink(buf) == 0 && access(buf, F_OK) != 0;
 	result("rename", ok, "rename, unlink");
 
+	/* not tmpdir: /tmp is often ramfs, which reports 0 blocks. /usr is a real file system on the DSi (the ext2 ROOTFS.IMG) */
 	struct statfs sf;
-	r = statfs(tmpdir, &sf);
-	result("statfs", r == 0 && sf.f_bsize > 0 && sf.f_blocks > 0, "bsize %ld blocks %llu free %llu", (long)sf.f_bsize,
+	const char *fs = access("/usr", F_OK) == 0 ? "/usr" : "/";
+	r = statfs(fs, &sf);
+	result("statfs", r == 0 && sf.f_bsize > 0 && sf.f_blocks > 0 && sf.f_bfree <= sf.f_blocks,
+	       "%s: type %lx bsize %ld blocks %llu free %llu", fs, (unsigned long)sf.f_type, (long)sf.f_bsize,
 	       (unsigned long long)sf.f_blocks, (unsigned long long)sf.f_bfree);
 }
 
@@ -172,7 +185,7 @@ static void t_process(const char *self)
 	pid_t pid = vfork();
 	if (pid == 0) {
 		dup2(p[1], 1);
-		execl(self, self, "-child", (char *)0);
+		execlp(self, self, "-child", (char *)0);	/* argv[0] is a bare name when run from PATH */
 		_exit(127);
 	}
 	close(p[1]);
@@ -276,7 +289,9 @@ static void t_structs(void)
 		result("epoll", ok, "n %d data %llx (sizeof %u)", n, n == 1 ? (unsigned long long)out[0].data.u64 : 0ULL,
 		       (unsigned)sizeof(struct epoll_event));
 		close(p[0]); close(p[1]); close(ep);
-	} else
+	} else if (ep < 0 && errno == ENOSYS)
+		skip("epoll", "not in this kernel (CONFIG_EPOLL is off)");
+	else
 		result("epoll", 0, "epoll_create: %s", strerror(errno));
 }
 
@@ -344,6 +359,9 @@ int main(int argc, char **argv)
 	t_signals();
 	t_process(argv[0]);
 	t_sockets(host);
-	printf("abitest: %d passed, %d failed\n", passed, failed);
+	if (skipped)
+		printf("abitest: %d passed, %d failed, %d skipped\n", passed, failed, skipped);
+	else
+		printf("abitest: %d passed, %d failed\n", passed, failed);
 	return failed;
 }
