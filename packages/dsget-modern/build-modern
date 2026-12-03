@@ -1,0 +1,12 @@
+# Sourced by scripts/build-packages.sh with the modern toolchain (docs/TOOLCHAIN.md), in a copy of this folder.
+# The same source as /usr/bin/dsget (tools/dsget/, BearSSL), built with GCC 15 instead of gcc 4.0.4: "dsget-modern -b" against
+# "dsget -b" shows what the newer compiler gains in the TLS code the Claude CLI will use.
+set -e
+T=$(date +%s)	# dsget checks certificates as of this time when the DSi's clock is behind it
+rm -rf src obj && cp -r "$DSIX_ROOT/tools/dsget" src && mkdir obj
+for c in src/dsget.c src/https.c $(find src/bearssl/src -name "*.c"); do
+	$CC $CFLAGS -std=gnu99 -Isrc/bearssl/inc -Isrc/bearssl/src -DHC_BUILD_TIME=${T}UL -c $c -o obj/$(basename $c .c).o
+done
+mkdir -p root/usr/local/bin
+DSIX_STACK=32768 $CC $CFLAGS obj/*.o -o root/usr/local/bin/dsget-modern
+rm -rf src obj

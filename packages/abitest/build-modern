@@ -1,0 +1,8 @@
+# Sourced by scripts/build-packages.sh on the host, in a copy of this folder, with the modern toolchain (docs/TOOLCHAIN.md):
+# $CC / $CXX make DSi flat binaries, $CFLAGS are the usual options; the files go under root/.
+set -e
+mkdir -p root/usr/local/bin
+$CC $CFLAGS -D_FILE_OFFSET_BITS=64 abitest.c -o root/usr/local/bin/abitest -lm
+if [ -n "$CXX" ]; then
+	DSIX_STACK=32768 $CXX $CFLAGS cxxtest.cpp -o root/usr/local/bin/cxxtest
+fi

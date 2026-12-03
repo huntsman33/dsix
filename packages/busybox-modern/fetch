@@ -1,0 +1,8 @@
+# Run by scripts/build-packages.sh on the build host, in a copy of this folder: the BusyBox release, checked by SHA-256.
+set -e
+V=busybox-1.37.0
+SUM=3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
+curl -fsSLO --connect-timeout 30 https://busybox.net/downloads/$V.tar.bz2 || curl -fsSLO https://web.archive.org/web/2025id_/https://busybox.net/downloads/$V.tar.bz2
+GOT=$(sha256sum $V.tar.bz2 | cut -d' ' -f1)
+if [ -n "$SUM" ]; then [ "$GOT" = "$SUM" ] || { echo "$V.tar.bz2: sha256 $GOT, expected $SUM"; exit 1; }
+else echo "sha256 $V.tar.bz2 $GOT (not pinned in packages/busybox-modern/fetch)"; fi

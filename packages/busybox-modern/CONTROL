@@ -1,0 +1,4 @@
+Name: busybox-modern
+Version: 1.37.0-2
+Depends:
+Description: BusyBox 1.37.0 built with the modern toolchain, as /usr/local/bin/busybox-modern (the ROM's BusyBox stays)
