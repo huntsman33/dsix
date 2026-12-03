@@ -150,8 +150,8 @@ L=$SYSROOT/usr/lib
 [ -f "$L/libc.a" ] || { echo "no libc.a in $L"; exit 1; }
 # no EABI system call may be left: every swi/svc must carry an old-ABI number (0x900000-0x9fffff)
 $TARGET-objdump -d "$L/libc.a" > "$LOGS/libc-disassembly.txt"
-gawk '$0 ~ /\t(svc|swi)[ \t]/ { n++; v = $NF; sub(/^#/, "", v); x = strtonum(v)
-	if (x < 0x900000 || x > 0x9fffff) { bad++; print "EABI or unknown system call: " $0 } }
+gawk '/file format/ { obj = $1 } /^[0-9a-f]+ <.*>:$/ { fn = $2 } $0 ~ /\t(svc|swi)[ \t]/ { n++; v = $NF; sub(/^#/, "", v); x = strtonum(v)
+	if (x < 0x900000 || x > 0x9fffff) { bad++; print "EABI or unknown system call in " obj " " fn ": " $0 } }
 	END { printf "libc.a: %d system call instructions, %d not old-ABI\n", n, bad; exit (bad > 0 || n < 50) }' "$LOGS/libc-disassembly.txt" ||
 	{ echo "libc.a still makes EABI system calls (above): see patch-uclibc.sh"; exit 1; }
 # our crt1: an 8-byte aligned stack, both stack layouts (dsix_start.S); uClibc-ng's is kept as crt1-uclibc.o

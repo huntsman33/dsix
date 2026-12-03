@@ -22,12 +22,12 @@ warn() { echo "patch-uclibc: WARNING: $*"; }
 echo "== 1. system calls"
 # the files whose __ARM_EABI__ is about the kernel interface, not the C ABI
 FILES="$A/sysdep.h $A/bits/kernel_stat.h $A/bits/uClibc_arch_features.h $A/bits/stat.h"
-FILES="$FILES $(grep -lE '\b(swi|svc|DO_CALL)\b|__NR_' $A/*.S $A/*.c 2>/dev/null | grep -v syscall-eabi.S || true)"
+FILES="$FILES $(grep -lE '\b(swi|svc|DO_CALL|r7)\b|__NR_' $A/*.S $A/*.c 2>/dev/null | grep -v syscall-eabi.S || true)"
 FILES="$FILES $(grep -l __ARM_EABI__ $C/*.c 2>/dev/null || true)"
 for f in $FILES; do
 	[ -f "$f" ] || continue
 	if grep -q __ARM_EABI__ "$f"; then
-		echo "-- $f:"; grep -n __ARM_EABI__ "$f" | sed 's/^/   /'
+		echo "-- $f:"; grep -n "__ARM_EABI__\|swi\|svc" "$f" | sed "s/^/   /"
 		sed -i 's/__ARM_EABI__/__DSIX_EABI_KERNEL__/g' "$f"
 		# but not the check that the compiler matches CONFIG_ARM_EABI (uClibc_arch_features.h)
 		sed -i '/__CONFIG_ARM_EABI__/s/__DSIX_EABI_KERNEL__/__ARM_EABI__/g' "$f"
