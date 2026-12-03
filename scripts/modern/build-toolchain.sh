@@ -137,10 +137,10 @@ done < "$HERE/uclibc.config"
 sed -i '/^KERNEL_HEADERS=/d;/^CROSS_COMPILER_PREFIX=/d' .config
 printf 'KERNEL_HEADERS="%s"\nCROSS_COMPILER_PREFIX="%s-"\n' "$SYSROOT/usr/include" $TARGET >> .config
 yes "" | make $U oldconfig > "$LOGS/uclibc-oldconfig.log" 2>&1
-for want in "CONFIG_ARM_EABI=y" "UCLIBC_FORMAT_FLAT=y" "# ARCH_USE_MMU is not set" "# HAVE_SHARED is not set" "UCLIBC_HAS_SOFT_FLOAT=y"; do
+for want in "CONFIG_ARM_EABI=y" "UCLIBC_FORMAT_FLAT=y" "# ARCH_USE_MMU is not set" "UCLIBC_HAS_SOFT_FLOAT=y"; do
 	grep -qx "$want" .config || { echo "uClibc-ng .config: expected \"$want\""; grep -n "EABI\|FORMAT\|MMU\|SHARED\|FLOAT\|FPU\|THREADS" .config; exit 1; }
 done
-grep -E "^(UCLIBC_HAS_THREADS|UCLIBC_HAS_TLS|UCLIBC_USE_TIME64)=y" .config && { echo "uClibc-ng .config: threads, TLS or time64 still on"; exit 1; }
+if grep -E "^(HAVE_SHARED|UCLIBC_HAS_THREADS|UCLIBC_HAS_TLS|UCLIBC_USE_TIME64)=y" .config; then echo "uClibc-ng .config: shared libraries, threads, TLS or time64 still on"; exit 1; fi
 cp .config "$LOGS/uclibc.config"
 run uclibc-make make -j$JOBS $U PREFIX="$SYSROOT" all
 run uclibc-install make $U PREFIX="$SYSROOT" install
