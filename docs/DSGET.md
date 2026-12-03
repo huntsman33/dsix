@@ -1,6 +1,7 @@
 # dsget: HTTPS downloads for the DSi
 
-**Status (2026-12-03): built and tested on a PC (against GitHub and local test servers); waiting for the first console test.**
+**Status (2026-12-03): works on Jack's DSi XL.** GitHub's certificates pass, connections are reused, and the download host
+resumes sessions (github.com does not). Known server certificates (below) are built and tested on a PC, waiting for the console.
 
 `dsget` is a small downloader in C on [BearSSL](https://bearssl.org/) 0.6. `dspkg` uses it when it is installed, and falls back to
 BusyBox `wget` when it is not. It replaces wget for three reasons:
@@ -21,7 +22,8 @@ dsget [options] [-o FILE] URL [[-o FILE] URL]...
   -q        quiet: no line per file
   -v        connections, handshakes and timings (-v -v: HTTP headers too)
   -C FILE   trusted root certificates, PEM (default $DSGET_ROOTS, or /usr/share/dsget/roots.pem)
-  -s FILE   keep TLS sessions in FILE, so the next run can resume them (it holds secrets)
+  -s FILE   keep TLS sessions and checked server certificates in FILE for the next run (it holds secrets)
+  -K        check every certificate chain in full, even for a server certificate already checked
   -T SECS   timeout for connecting and for each read (default 30)
   -U AGENT  User-Agent
   -b        benchmark the ciphers and key exchanges on this CPU
@@ -29,6 +31,12 @@ dsget [options] [-o FILE] URL [[-o FILE] URL]...
 
 A file is written as `FILE.part` and renamed when it is complete, so a failed download never leaves a half file under the real name.
 The exit status is 0 when every file arrived, 1 otherwise (dsget stops at the first failure).
+
+4. **Known certificates.** A certificate chain check is the slowest part of a new handshake on the DSi (github.com's chain needs
+   one P-384 and two P-256 signature checks: about 1.6 s of CPU). With `-s FILE`, dsget also remembers the SHA-256 of each server
+   certificate that passed the full check, per host name. When the same host later sends exactly the same certificate, and it
+   hasn't expired, the chain is not checked again; the handshake still proves the server holds that certificate's key. A new or
+   changed certificate gets the full check. `-K` turns this off. The roots file is then only read when a full check is needed.
 
 ## Pieces
 
@@ -80,4 +88,16 @@ the end how many connections were reused.
 
 ## Results
 
-(to fill in from the first console test)
+First console run, 2026-12-03 (DSi XL, phone hotspot, Australia), before known certificates:
+
+| | |
+|---|---|
+| `dsget -b` | ChaCha20 2032 KB/s, Poly1305 998 KB/s, AES-128-CTR (ct) 486 KB/s, GHASH 633 KB/s, SHA-256 2192 KB/s; X25519 44 ms, P-256 key pair 123 ms, P-384 multiply 540 ms, RSA-2048 public operation 167 ms |
+| roots file | 15 roots read in 0.3 s |
+| github.com | connect 0.09-0.12 s, new handshake 2.17 s (ECDHE-ECDSA-CHACHA20-POLY1305); never resumed (GitHub resumes with tickets only, which BearSSL lacks) |
+| release-assets.githubusercontent.com | new handshake 1.14 s (ECDHE-RSA-CHACHA20-POLY1305), **resumed 0.05 s** on later runs |
+| `dspkg update` | first run 4.6 s for both files (INDEX 4.1 s, INDEX.sig 0.5 s on the kept connections); BusyBox wget 6.2 s (3.1 s each) |
+| `dspkg -r install doom` | 1.97 MB in about 13 s (~145 KB/s; wget managed 111-136 KB/s) |
+
+ChaCha20-Poly1305 runs at about 660 KB/s together, above the Wi-Fi's ~350 KB/s, so the cipher is not the bottleneck. The
+github.com handshake is mostly certificate checking, hence the known-certificate cache.

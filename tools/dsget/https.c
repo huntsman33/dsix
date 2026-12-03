@@ -28,8 +28,24 @@
 #define HC_BUILD_TIME 1796256000UL	/* 2026-12-03; the build passes the real time */
 #endif
 
+/* the certificate checker: br_x509_minimal for the full check, with a short cut for a known server certificate */
+typedef struct {
+	const br_x509_class *vtable;
+	br_x509_minimal_context *xc;
+	hc_client *cl;
+	const char *host;
+	int idx, known, decode_ok;
+	uint32_t now_days, now_secs;
+	br_sha256_context h;
+	unsigned char hash[32];
+	br_x509_decoder_context dc;
+	unsigned char *leaf;		/* the server's certificate, held back from the full checker until we know it is needed */
+	uint32_t leaf_len, leaf_got;
+} hc_x509;
+
 struct hc_conn {
 	hc_client *cl;
+	hc_x509 kx;
 	int fd, tls, busy, dead, nreq, sock_eof, timedout;
 	char host[256];
 	unsigned port;
@@ -110,7 +126,7 @@ const char *hc_tls_error(int err)
 	case BR_ERR_X509_NOT_CA: return "certificate: issuer is not a CA";
 	case BR_ERR_X509_FORBIDDEN_KEY_USAGE: return "certificate: key usage forbids this";
 	case BR_ERR_X509_WEAK_PUBLIC_KEY: return "certificate: key too weak";
-	case BR_ERR_X509_NOT_TRUSTED: return "certificate: not signed by a trusted root (roots: /usr/share/dsget/roots.pem)";
+	case BR_ERR_X509_NOT_TRUSTED: return "certificate: not signed by a trusted root (dsget -C, or add it to /usr/share/dsget/roots.pem)";
 	case BR_ERR_X509_UNSUPPORTED: return "certificate: unsupported algorithm";
 	case BR_ERR_X509_LIMIT_EXCEEDED: return "certificate: chain too long";
 	case BR_ERR_X509_WRONG_KEY_TYPE: return "certificate: wrong key type";
@@ -138,6 +154,177 @@ static const char *suite_name(unsigned s)
 	}
 	return "?";
 }
+
+/* ---- known certificates ---------------------------------------------------------------------------------------------------- */
+
+static hc_known *known_find(hc_client *cl, const char *host, const unsigned char *hash)
+{
+	int i;
+	for (i = 0; i < cl->nknown; i++)
+		if (strcasecmp(cl->known[i].host, host) == 0 && memcmp(cl->known[i].hash, hash, 32) == 0)
+			return &cl->known[i];
+	return NULL;
+}
+
+static void known_store(hc_client *cl, const char *host, const unsigned char *hash, uint32_t days, uint32_t secs)
+{
+	hc_known *k = NULL;
+	int i;
+	for (i = 0; i < cl->nknown; i++)
+		if (strcasecmp(cl->known[i].host, host) == 0)
+			k = &cl->known[i];	/* one certificate per host: a new one replaces the old */
+	if (!k) {
+		if (cl->nknown == HC_MAXKNOWN) {
+			memmove(&cl->known[0], &cl->known[1], (HC_MAXKNOWN - 1) * sizeof cl->known[0]);
+			cl->nknown--;
+		}
+		k = &cl->known[cl->nknown++];
+	}
+	snprintf(k->host, sizeof k->host, "%s", host);
+	memcpy(k->hash, hash, 32);
+	k->days = days;
+	k->secs = secs;
+}
+
+int hc_load_roots(hc_client *cl, const char *file);
+
+/* the roots file, read once, when the first full chain check needs it (a known certificate or a resumed session doesn't) */
+static void roots_needed(hc_client *cl)
+{
+	long t;
+	char b[24];
+	if (cl->nta || cl->roots_tried || !cl->roots_file)
+		return;
+	cl->roots_tried = 1;
+	t = hc_ms();
+	if (hc_load_roots(cl, cl->roots_file) < 0) {
+		snprintf(cl->roots_err, sizeof cl->roots_err, "%s", cl->err);
+		return;
+	}
+	vlog(cl, 1, "%d trusted roots from %s (%s s)", (int)cl->nta, cl->roots_file, secs(hc_ms() - t, b));
+}
+
+static void no_dn(void *ctx, const void *buf, size_t len)
+{
+	(void)ctx; (void)buf; (void)len;
+}
+
+#define KX(ctx) ((hc_x509 *)(void *)(ctx))
+
+static void kx_start_chain(const br_x509_class **ctx, const char *server_name)
+{
+	hc_x509 *k = KX(ctx);
+	k->idx = -1;
+	k->known = 0;
+	k->decode_ok = 0;
+	k->host = server_name;
+	free(k->leaf);
+	k->leaf = NULL;
+	k->xc->vtable->start_chain(&k->xc->vtable, server_name);
+}
+
+/* the full checker gets the roots now (it looks at them while it reads each certificate) */
+static void kx_full(hc_x509 *k)
+{
+	roots_needed(k->cl);
+	k->xc->trust_anchors = k->cl->ta;
+	k->xc->trust_anchors_num = k->cl->nta;
+}
+
+static void kx_start_cert(const br_x509_class **ctx, uint32_t length)
+{
+	hc_x509 *k = KX(ctx);
+	if (k->known)
+		return;
+	if (++k->idx == 0) {
+		br_sha256_init(&k->h);
+		br_x509_decoder_init(&k->dc, no_dn, NULL);
+		k->leaf_len = length;
+		k->leaf_got = 0;
+		k->leaf = length <= 65536 ? malloc(length ? length : 1) : NULL;
+		if (k->leaf)
+			return;		/* held back: see kx_end_cert */
+		kx_full(k);
+	}
+	k->xc->vtable->start_cert(&k->xc->vtable, length);
+}
+
+static void kx_append(const br_x509_class **ctx, const unsigned char *buf, size_t len)
+{
+	hc_x509 *k = KX(ctx);
+	if (k->known)
+		return;
+	if (k->idx == 0) {
+		br_sha256_update(&k->h, buf, len);
+		br_x509_decoder_push(&k->dc, buf, len);
+		if (k->leaf) {
+			if (len > k->leaf_len - k->leaf_got)
+				len = k->leaf_len - k->leaf_got;
+			memcpy(k->leaf + k->leaf_got, buf, len);
+			k->leaf_got += (uint32_t)len;
+			return;
+		}
+	}
+	k->xc->vtable->append(&k->xc->vtable, buf, len);
+}
+
+static void kx_end_cert(const br_x509_class **ctx)
+{
+	hc_x509 *k = KX(ctx);
+	hc_known *kn;
+	if (k->known)
+		return;
+	if (k->idx == 0) {
+		br_sha256_out(&k->h, k->hash);
+		k->decode_ok = br_x509_decoder_last_error(&k->dc) == 0 && br_x509_decoder_get_pkey(&k->dc) != NULL;
+		kn = k->cl->no_known ? NULL : known_find(k->cl, k->host ? k->host : "", k->hash);
+		/* known and not expired: the same bytes passed the full check before, for this host name */
+		if (kn && k->decode_ok && k->leaf && k->leaf_got == k->leaf_len
+				&& (k->now_days < kn->days || (k->now_days == kn->days && k->now_secs <= kn->secs))) {
+			k->known = 1;
+			free(k->leaf);
+			k->leaf = NULL;
+			return;
+		}
+		if (k->leaf) {		/* a full check after all: give the full checker the certificate */
+			kx_full(k);
+			k->xc->vtable->start_cert(&k->xc->vtable, k->leaf_len);
+			k->xc->vtable->append(&k->xc->vtable, k->leaf, k->leaf_got);
+			free(k->leaf);
+			k->leaf = NULL;
+		}
+	}
+	k->xc->vtable->end_cert(&k->xc->vtable);
+}
+
+static unsigned kx_end_chain(const br_x509_class **ctx)
+{
+	hc_x509 *k = KX(ctx);
+	unsigned err;
+	if (k->known) {
+		k->cl->n_known_hits++;
+		return 0;
+	}
+	err = k->xc->vtable->end_chain(&k->xc->vtable);
+	if (err == 0 && k->decode_ok && k->host)
+		known_store(k->cl, k->host, k->hash, k->dc.notafter_days, k->dc.notafter_seconds);
+	return err;
+}
+
+static const br_x509_pkey *kx_get_pkey(const br_x509_class *const *ctx, unsigned *usages)
+{
+	hc_x509 *k = KX(ctx);
+	if (k->known) {
+		if (usages)
+			*usages = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
+		return br_x509_decoder_get_pkey(&k->dc);
+	}
+	return k->xc->vtable->get_pkey(&k->xc->vtable, usages);
+}
+
+static const br_x509_class kx_vtable = {
+	sizeof(hc_x509), kx_start_chain, kx_start_cert, kx_append, kx_end_cert, kx_end_chain, kx_get_pkey
+};
 
 /* ---- setup -------------------------------------------------------------------------------------------------------------- */
 
@@ -354,6 +541,14 @@ int hc_sessions_load(hc_client *cl, const char *file)
 		br_ssl_session_parameters p;
 		int idl;
 		memset(&p, 0, sizeof p);
+		if (strncmp(line, "cert ", 5) == 0) {	/* cert HOST SHA-256 NOTAFTER-DAYS NOTAFTER-SECONDS */
+			unsigned long d, sc;
+			unsigned char hb[32];
+			if (sscanf(line + 5, "%255s %79s %lu %lu", host, id, &d, &sc) == 4 && hex_in(id, hb, 32) == 32)
+				known_store(cl, host, hb, (uint32_t)d, (uint32_t)sc);
+			n++;
+			continue;
+		}
 		if (sscanf(line, "%255s %u %x %x %79s %111s", host, &port, &ver, &suite, id, ms) != 6)
 			continue;
 		idl = hex_in(id, p.session_id, sizeof p.session_id);
@@ -394,6 +589,11 @@ int hc_sessions_save(hc_client *cl, const char *file)
 		fputc(' ', f);
 		hex_out(f, s->p.master_secret, 48);
 		fputc('\n', f);
+	}
+	for (i = 0; i < cl->nknown; i++) {
+		fprintf(f, "cert %s ", cl->known[i].host);
+		hex_out(f, cl->known[i].hash, 32);
+		fprintf(f, " %lu %lu\n", (unsigned long)cl->known[i].days, (unsigned long)cl->known[i].secs);
 	}
 	if (fclose(f) != 0) {
 		unlink(tmp);
@@ -581,6 +781,7 @@ static void conn_close(hc_client *cl, hc_conn *c)
 			cl->conn[i] = NULL;
 	if (c->fd >= 0)
 		close(c->fd);
+	free(c->kx.leaf);
 	free(c);
 }
 
@@ -621,7 +822,10 @@ static void tls_setup(hc_conn *c)
 	br_ssl_engine_set_aes_ctr(&sc->eng, &br_aes_ct_ctr_vtable);
 	br_ssl_engine_set_ghash(&sc->eng, &br_ghash_ctmul32);
 
-	br_ssl_engine_set_x509(&sc->eng, &xc->vtable);
+	c->kx.vtable = &kx_vtable;
+	c->kx.xc = xc;
+	c->kx.cl = cl;
+	br_ssl_engine_set_x509(&sc->eng, &c->kx.vtable);
 	br_ssl_engine_set_buffer(&sc->eng, c->iobuf, sizeof c->iobuf, 0);
 
 	/* certificates are checked as of now, or of min_time if the clock is behind it (a DSi whose clock was never set) */
@@ -630,6 +834,8 @@ static void tls_setup(hc_conn *c)
 		t = cl->min_time;
 	}
 	br_x509_minimal_set_time(xc, (uint32_t)(t / 86400UL + 719528UL), (uint32_t)(t % 86400UL));
+	c->kx.now_days = (uint32_t)(t / 86400UL + 719528UL);
+	c->kx.now_secs = (uint32_t)(t % 86400UL);
 
 	/* randomness: /dev/urandom, plus the clock (BearSSL also reads /dev/urandom itself) */
 	fd = open("/dev/urandom", O_RDONLY);
@@ -683,7 +889,7 @@ static hc_conn *conn_open(hc_client *cl, int tls, const char *host, unsigned por
 		br_ssl_session_parameters p;
 		int offered = 0, resumed, err;
 
-		if (cl->nta == 0) {
+		if (cl->nta == 0 && !cl->roots_file) {
 			seterr(cl, "no trusted roots loaded%s%s", NULL, NULL);
 			conn_close(cl, c);
 			return NULL;
@@ -702,7 +908,9 @@ static hc_conn *conn_open(hc_client *cl, int tls, const char *host, unsigned por
 		br_sslio_init(&c->io, &c->sc.eng, sock_read, c, sock_write, c);
 		if (br_sslio_flush(&c->io) < 0) {	/* runs the handshake */
 			err = br_ssl_engine_last_error(&c->sc.eng);
-			if (c->timedout)
+			if (cl->roots_err[0])
+				seterr(cl, "%s%s", cl->roots_err, NULL);
+			else if (c->timedout)
 				seterr(cl, "%s: TLS handshake timed out%s", host, NULL);
 			else
 				seterr(cl, "%s: %s", host, hc_tls_error(err));
@@ -717,8 +925,9 @@ static hc_conn *conn_open(hc_client *cl, int tls, const char *host, unsigned por
 		if (resumed)
 			cl->n_resumed++;
 		cl->ms_handshake += hc_ms() - t1;
-		vlog(cl, 1, "%s: connect %s s, TLS %s s (%s, %s)", host, secs(t1 - t0, b1), secs(hc_ms() - t1, b2),
-			resumed ? "resumed" : offered ? "new session, resume refused" : "new session", suite_name(p.cipher_suite));
+		vlog(cl, 1, "%s: connect %s s, TLS %s s (%s%s, %s)", host, secs(t1 - t0, b1), secs(hc_ms() - t1, b2),
+			resumed ? "resumed" : offered ? "new session, resume refused" : "new session",
+			resumed ? "" : c->kx.known ? ", known certificate" : ", chain checked", suite_name(p.cipher_suite));
 	} else {
 		vlog(cl, 1, "%s: connect %s s (plain HTTP)", host, secs(t1 - t0, b1));
 	}

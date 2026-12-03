@@ -29,6 +29,17 @@ typedef struct {
 	br_ssl_session_parameters p;
 } hc_session;
 
+/* a server certificate that once passed the full check: the next time the same host sends the same certificate (by SHA-256),
+   the chain is not checked again until the certificate expires. Saves seconds per handshake on the DSi (github.com's chain needs
+   a P-384 signature check: about 1.1 s at 134 MHz). */
+typedef struct {
+	char host[256];
+	unsigned char hash[32];
+	uint32_t days, secs;		/* the certificate's notAfter */
+} hc_known;
+
+#define HC_MAXKNOWN	8
+
 typedef struct {
 	/* settings (hc_init sets defaults) */
 	int timeout_ms;			/* connect, and each read or write */
@@ -36,6 +47,7 @@ typedef struct {
 	const char *user_agent;
 	const char *proxy_host;		/* CONNECT proxy for https (testing on a PC), or NULL */
 	unsigned proxy_port;
+	const char *roots_file;		/* PEM roots, read the first time a chain must be checked (hc_load_roots reads now) */
 	unsigned long min_time;		/* certificates are checked as of max(now, min_time): a clock left at 1970 can't pass expired ones */
 
 	/* state */
@@ -44,6 +56,12 @@ typedef struct {
 	hc_conn *conn[HC_MAXCONN];
 	hc_session sess[HC_MAXSESS];
 	int nsess;
+	hc_known known[HC_MAXKNOWN];
+	int nknown;
+	int no_known;			/* 1: always check the whole chain */
+	int n_known_hits;
+	int roots_tried;
+	char roots_err[256];
 	struct { char host[256]; unsigned long addr; } dns[HC_MAXDNS];
 	int ndns;
 	unsigned long sess_used;	/* sessions loaded from a file and offered: for the verbose summary */
@@ -73,7 +91,7 @@ void hc_init(hc_client *cl);
 int hc_load_roots(hc_client *cl, const char *pem_file);
 void hc_free(hc_client *cl);
 
-/* sessions saved across runs: a text file holding TLS master secrets, so keep it private (mode 0600) */
+/* sessions (and known certificates) saved across runs: a text file holding TLS master secrets, so keep it private (mode 0600) */
 int hc_sessions_load(hc_client *cl, const char *file);
 int hc_sessions_save(hc_client *cl, const char *file);
 

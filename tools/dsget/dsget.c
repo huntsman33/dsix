@@ -24,7 +24,8 @@ static void usage(void)
 		"  -q        quiet: no line per file\n"
 		"  -v        connections, handshakes and timings (-v -v: HTTP headers too)\n"
 		"  -C FILE   trusted root certificates, PEM (default $DSGET_ROOTS, or " DEFAULT_ROOTS ")\n"
-		"  -s FILE   keep TLS sessions in FILE, so the next run can resume them (it holds secrets)\n"
+		"  -s FILE   keep TLS sessions and checked server certificates in FILE for the next run (it holds secrets)\n"
+		"  -K        check every certificate chain in full, even for a server certificate already checked\n"
 		"  -T SECS   timeout for connecting and for each read (default 30)\n"
 		"  -U AGENT  User-Agent (default dsget/" VERSION ")\n"
 		"  -b        benchmark the ciphers and key exchanges on this CPU\n"
@@ -295,6 +296,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (strcmp(a, "-q") == 0) { quiet = 1; continue; }
+		if (strcmp(a, "-K") == 0) { cl.no_known = 1; continue; }
 		if (strcmp(a, "-v") == 0) { cl.verbose++; continue; }
 		if (strcmp(a, "-vv") == 0) { cl.verbose += 2; continue; }
 		if (strcmp(a, "-b") == 0) return bench();
@@ -304,19 +306,13 @@ int main(int argc, char **argv)
 		}
 		/* a URL */
 		nurl++;
-		if (strncmp(a, "https://", 8) == 0 && !loaded) {
-			long tr = hc_ms();
-			if (hc_load_roots(&cl, roots) < 0) {
-				fprintf(stderr, "dsget: %s\n", cl.err);
-				return 1;
-			}
+		if (!loaded) {
+			cl.roots_file = roots;	/* read only if a certificate chain has to be checked */
 			if (sessfile) {
 				int ns = hc_sessions_load(&cl, sessfile);
 				if (cl.verbose && ns)
-					fprintf(stderr, "  %d TLS session(s) from %s\n", ns, sessfile);
+					fprintf(stderr, "  %d saved TLS session(s) and certificate(s) from %s\n", ns, sessfile);
 			}
-			if (cl.verbose)
-				fprintf(stderr, "  %d trusted roots from %s (%s s)\n", (int)cl.nta, roots, secs(hc_ms() - tr, b1));
 			loaded = 1;
 		}
 		if (!out) {
@@ -336,8 +332,9 @@ int main(int argc, char **argv)
 	if (sessfile && loaded && hc_sessions_save(&cl, sessfile) < 0 && cl.verbose)
 		fprintf(stderr, "dsget: can't save sessions to %s\n", sessfile);
 	if (cl.verbose)
-		fprintf(stderr, "  %d connection(s), %d reused; %d TLS handshake(s) (%d resumed) in %s s; total %s s\n",
-			cl.n_connect, cl.n_reused, cl.n_handshake, cl.n_resumed, secs(cl.ms_handshake, b1), secs(hc_ms() - t0, b2));
+		fprintf(stderr, "  %d connection(s), %d reused; %d TLS handshake(s) (%d resumed, %d known certificate) in %s s; total %s s\n",
+			cl.n_connect, cl.n_reused, cl.n_handshake, cl.n_resumed, cl.n_known_hits, secs(cl.ms_handshake, b1),
+			secs(hc_ms() - t0, b2));
 	hc_free(&cl);
 	free(buf);
 	return failed;
