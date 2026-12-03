@@ -140,7 +140,8 @@ yes "" | make $U oldconfig > "$LOGS/uclibc-oldconfig.log" 2>&1
 for want in "CONFIG_ARM_EABI=y" "UCLIBC_FORMAT_FLAT=y" "# ARCH_USE_MMU is not set" "UCLIBC_HAS_SOFT_FLOAT=y"; do
 	grep -qx "$want" .config || { echo "uClibc-ng .config: expected \"$want\""; grep -n "EABI\|FORMAT\|MMU\|SHARED\|FLOAT\|FPU\|THREADS" .config; exit 1; }
 done
-if grep -E "^(HAVE_SHARED|UCLIBC_HAS_THREADS|UCLIBC_HAS_TLS|UCLIBC_USE_TIME64)=y" .config; then echo "uClibc-ng .config: shared libraries, threads, TLS or time64 still on"; exit 1; fi
+grep -n "PIC" .config || true
+if grep -E "^(DOPIC|HAVE_SHARED|UCLIBC_HAS_THREADS|UCLIBC_HAS_TLS|UCLIBC_USE_TIME64)=y" .config; then echo "uClibc-ng .config: PIC, shared libraries, threads, TLS or time64 still on"; exit 1; fi
 cp .config "$LOGS/uclibc.config"
 if ! make -k -j$JOBS $U PREFIX="$SYSROOT" all > "$LOGS/uclibc-make.log" 2>&1; then	# -k: every file that fails, in one go
 	echo "uClibc-ng did not build. Errors:"; grep -E "error:|\*\*\* \[" "$LOGS/uclibc-make.log" | sort -u | head -60; exit 1
