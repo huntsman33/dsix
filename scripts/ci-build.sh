@@ -95,7 +95,7 @@ cp "$ROM" $A/
 cp out/dsi-mode/dslinux-dsimode-$TAG-uc2.nds $A/ 2>/dev/null || true
 cp out/logs/dsi-build.log $A/build.log
 mkdir -p $A/tools $A/packages
-cp out/tools/dsverify $A/tools/	# for scripts/install-dspkg.sh on a card that keeps its own ROOTFS.IMG
+cp out/tools/dsverify out/tools/dsget $A/tools/	# for scripts/install-dspkg.sh on a card that keeps its own ROOTFS.IMG
 cp out/packages/* $A/packages/
 
 step "dsisd.img (SD card image for melonDS DSi mode: MBR, FAT32 with 32 KiB clusters, the same linux/ folder)"
