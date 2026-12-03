@@ -1,7 +1,7 @@
 # dsget: HTTPS downloads for the DSi
 
 **Status (2026-12-03): works on Jack's DSi XL.** GitHub's certificates pass, connections are reused, and the download host
-resumes sessions (github.com does not). Known server certificates (below) are built and tested on a PC, waiting for the console.
+resumes sessions (github.com does not). With known certificates, `dspkg update` takes 1.0 s for both files (wget: 6.2 s).
 
 `dsget` is a small downloader in C on [BearSSL](https://bearssl.org/) 0.6. `dspkg` uses it when it is installed, and falls back to
 BusyBox `wget` when it is not. It replaces wget for three reasons:
@@ -98,6 +98,10 @@ First console run, 2026-12-03 (DSi XL, phone hotspot, Australia), before known c
 | release-assets.githubusercontent.com | new handshake 1.14 s (ECDHE-RSA-CHACHA20-POLY1305), **resumed 0.05 s** on later runs |
 | `dspkg update` | first run 4.6 s for both files (INDEX 4.1 s, INDEX.sig 0.5 s on the kept connections); BusyBox wget 6.2 s (3.1 s each) |
 | `dspkg -r install doom` | 1.97 MB in about 13 s (~145 KB/s; wget managed 111-136 KB/s) |
+
+With known certificates (same day, second run): github.com handshake **0.58 s** (new session, known certificate, was 2.17 s),
+release-assets resumed in 0.05 s, roots file not read; `dspkg update` downloads both files in **1.0 s** in all (INDEX 0.9 s,
+INDEX.sig 0.0 s), against 6.2 s with BusyBox wget. The signature check (0.8 s) is now the slowest step of an update.
 
 ChaCha20-Poly1305 runs at about 660 KB/s together, above the Wi-Fi's ~350 KB/s, so the cipher is not the bottleneck. The
 github.com handshake is mostly certificate checking, hence the known-certificate cache.
