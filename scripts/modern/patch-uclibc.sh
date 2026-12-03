@@ -114,6 +114,13 @@ stub() {	# file function return-type args (prototype text)
 stub renameat renameat "#include <stdio.h>" "int renameat(int oldfd, const char *old, int newfd, const char *new)"
 stub sync_file_range sync_file_range "#include <fcntl.h>" "int sync_file_range(int fd, __off64_t offset, __off64_t nbytes, unsigned int flags)"
 
+# adjtimex: uClibc-ng 1.0.57 builds it on clock_adjtime (2.6.39); 2.6.14 has the adjtimex call itself (124)
+if [ -f $C/adjtimex.c ] && grep -q clock_adjtime $C/adjtimex.c; then
+	_a=$(grep -E "^(libc_hidden_def|weak_alias|strong_alias)" $C/adjtimex.c || true)
+	printf '/* adjtimex: the 2.6.14 call (scripts/modern/patch-uclibc.sh) */\n#include <sys/syscall.h>\n#include <sys/timex.h>\n_syscall1(int, adjtimex, struct timex *, buf)\n%s\n' "$_a" > $C/adjtimex.c
+	echo "-- $C/adjtimex.c: the adjtimex call ($(echo $_a))"
+fi
+
 echo "== checks"
 grep -n "ALIGN_64BIT\|DSIX_EABI" $A/bits/uClibc_arch_features.h | sed 's/^/   /' || true
 grep -rn "__ARM_EABI__" $C/*.c $A/*.c $A/*.S 2>/dev/null | grep -v aeabi_ | sed 's/^/   left: /' | head -20 || true

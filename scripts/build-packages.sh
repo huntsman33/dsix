@@ -41,6 +41,7 @@ for n in $NAMES; do
 	if [ -f packages/$n/build-modern ]; then
 		[ $MODERN = yes ] || { echo "packages/$n: needs the modern toolchain (--modern)"; exit 1; }
 		( cd out/pkgsrc/$n && . ./build-modern ) || { echo "packages/$n: build failed"; exit 1; }
+		find out/pkgsrc/$n/root -name "*.gdb" -delete	# elf2flt's ELF copies, for debugging on the PC only
 	elif [ -f packages/$n/build ]; then
 		scripts/in-container.sh 'set -e; export ROOTDIR=/work CONFIG_LIBCDIR=uClibc CONFIG_DEFAULTS_LIBC_UCLIBC=y
 CC="/work/tools/ucfront-gcc arm-linux-elf-gcc"
