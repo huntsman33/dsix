@@ -1,6 +1,6 @@
 # dsix plan
 
-Last updated 2026-11-30. Owner: Jack (deploys and tests). Claude writes the code.
+Last updated 2026-12-03. Owner: Jack (deploys and tests). Claude writes the code.
 
 **Goal:** a homebrew, MMU-less Linux for the Nintendo DSi with a Wi-Fi package manager (`dspkg`), on a modern kernel.
 The first milestone is a Linux terminal booting in melonDS. The micro LLM from the original brief is a separate future
@@ -15,6 +15,10 @@ debug it on Jack's hardware, add `dspkg`, then modernise the toolchain and the k
 **Ordering rule:** phases run in order, and each ends with a test on Jack's side. The core (Phases 0 to 2) is built
 **sequentially** by one lead agent. The riskiest work, the toolchain and kernel upgrades, comes last, after `dspkg`. The
 2.6.14 system stays as the working baseline until a modern kernel beats it.
+
+**Reordered 2026-12-03 (Jack):** Phase 4 is the modern userland toolchain, Phase 5 is a Claude API command-line client on the
+DSi (it builds on dsget's BearSSL code and the Phase 4 toolchain), and the modern kernel moves to Phase 6. On-device voice
+recognition is a separate feasibility study.
 
 ---
 
@@ -101,15 +105,34 @@ touch calibration.
 
 ## Phase 4 (risky): modern toolchain for userland
 
-The 2008 gcc 4.0.4 can't build most modern software, which limits what packages can exist.
+The 2008 gcc 4.0.4 can't build most modern software, which limits what packages can exist. Details: [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md).
 
-1. Build a modern cross toolchain (current GCC + binutils + uClibc-ng + elf2flt) for ARMv5TE, no-MMU, flat binaries, in Docker and CI.
-2. Prove ABI compatibility with the 2.6.14 kernel: syscalls, the flat-binary loader version, and the stack and relocation formats.
-3. Rebuild BusyBox and a few packages with it, and ship them through `dspkg`.
+**Status (2026-12-03): built, waiting for the console test.** GCC 15.2 (C, C++), binutils 2.42, elf2flt 2024.02 and uClibc-ng 1.0.57,
+built by `scripts/modern/build-toolchain.sh` on the host (no Docker) and in CI (job `modern`, cached).
+
+1. ✓ A modern cross toolchain (GCC + binutils + uClibc-ng + elf2flt) for ARMv5TE, no MMU, flat binaries, in CI.
+2. ABI compatibility with the 2.6.14 kernel. The code is EABI, but the kernel only knows the old ABI, so uClibc-ng is patched to
+   make old-ABI system calls, with the old 64-bit argument passing and structure layouts. The headers only offer the system
+   calls in the DSi kernel's own table, and our crt1 aligns the stack for EABI. ✓ under qemu-arm in CI;
+   the console decides (`dspkg install abitest`).
+3. Packages built with it: `abitest` (with `cxxtest`), `busybox-modern` (BusyBox 1.37.0) and `dsget-modern`. Comparing
+   `dsget-modern -b` with `dsget -b` shows what the new compiler gains for Phase 5's TLS code.
 
 **Done when:** a package built with the modern toolchain runs on the console under the existing kernel.
 
-## Phase 5 (riskiest, last): modern kernel
+## Phase 5: Claude API command-line client
+
+A small C program, built with the Phase 4 toolchain, that talks to the Claude API over HTTPS from the DSi. It reuses dsget's
+HTTP/1.1 and TLS client (`tools/dsget/https.c`, BearSSL, certificate checks, keep-alive, session resumption).
+
+1. Spec first (`docs/CLAUDE-CLI.md`): commands, where the API key lives on the card (not in the ROM or the repo), how a
+   conversation is kept, and the limits (16 MB RAM, the stack size, the 4 MiB ROM is not involved since it ships as a package).
+2. Streaming responses (server-sent events), so text appears as it arrives on the 256x192 screen.
+3. Ship it through `dspkg`.
+
+**Done when:** on the console, a question typed on the DSi gets Claude's answer streamed to the screen.
+
+## Phase 6 (riskiest, last): modern kernel
 
 **What we checked (CONTEXT.md §6):** mainline Linux (7.4-rc5) still contains ARM946E-S CPU support (`CPU_ARM946E`, no-MMU, MPU),
 flat binaries and ARM FDPIC. But on 32-bit ARM, a no-MMU build today means Cortex-M only (`ARM_SINGLE_ARMV7M`). There is no
@@ -125,6 +148,7 @@ Nintendo DS platform, and nothing in mainline can currently select an ARM946E pl
 
 **Done when:** the modern-kernel build passes the Phase 1 self-test and `dspkg install` on the console. If the spike fails,
 the kernel stays at 2.6.14 with the modern userland from Phase 4, and Jack decides whether to continue.
+A modern kernel would also take EABI system calls natively, so the Phase 4 uClibc-ng patches would no longer be needed.
 
 ---
 
