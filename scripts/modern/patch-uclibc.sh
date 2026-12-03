@@ -34,6 +34,18 @@ for f in $FILES; do
 	fi
 done
 cat "$HERE/syscalls-oabi.h" >> $A/bits/syscalls.h
+# the assembly files' DO_CALL: the old-ABI form, whatever sysdep.h chose above
+cat >> $A/sysdep.h <<'EOS'
+
+/* added by scripts/modern/patch-uclibc.sh: old-ABI system calls (swi #0x900000+n) for the DSi's 2.6.14 kernel */
+#ifdef __ASSEMBLER__
+#undef DO_CALL
+#define DO_CALL(syscall_name, args)		\
+    DOARGS_##args				\
+    swi SYS_ify (syscall_name);			\
+    UNDOARGS_##args
+#endif
+EOS
 if [ -f $A/syscall-eabi.S ]; then
 	cp "$HERE/syscall.S" $A/syscall-eabi.S
 	echo "-- $A/syscall-eabi.S replaced"
