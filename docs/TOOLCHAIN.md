@@ -19,7 +19,7 @@ Target triplet: `arm-dsix-uclinux-uclibcgnueabi`. The scripts are in `scripts/mo
 Build it once on a Linux PC or WSL2 (no Docker needed). It takes about 40 minutes:
 
 ```sh
-sudo apt-get install build-essential bison flex gawk texinfo xz-utils curl git python3 libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev qemu-user
+sudo apt-get install build-essential bison flex gawk texinfo xz-utils curl git python3 libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev libzstd-dev qemu-user
 scripts/modern/build-toolchain.sh          # into work/modern/toolchain
 scripts/modern/test-qemu.sh                # abitest and cxxtest under qemu-arm
 ```

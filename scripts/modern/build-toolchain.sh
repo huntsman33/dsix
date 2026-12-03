@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the modern userland toolchain for the DSi (docs/TOOLCHAIN.md): GCC 15 (C and C++), binutils, elf2flt and uClibc-ng, for
 # ARM946E-S flat binaries that run on the DSi's own Linux 2.6.14 kernel. Runs on the host (any x86-64 Linux, WSL2 included; no
-# Docker), needs: gcc g++ make bison flex gawk texinfo xz-utils curl git python3 perl libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev.
+# Docker), needs: gcc g++ make bison flex gawk texinfo xz-utils curl git python3 perl libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev libzstd-dev.
 #
 # Output in $MODERN_TC (default work/modern/toolchain):
 #   bin/dsix-gcc, bin/dsix-g++   compile and link a DSi program (bFLT); DSIX_STACK sets its stack size (default 16384)
@@ -39,7 +39,7 @@ run() {	# log-name command...: the output goes to the log; on failure, its first
 	fi
 }
 fetch() {	# file sha256 url...
-	_f=$SRC/$1; _sum=$2; shift 2
+	_n=$1; _f=$SRC/$1; _sum=$2; shift 2
 	if [ ! -s "$_f" ]; then
 		for _u; do
 			echo "downloading $_u"
@@ -50,9 +50,9 @@ fetch() {	# file sha256 url...
 	fi
 	_got=$(sha256sum "$_f" | cut -d' ' -f1)
 	if [ -n "$_sum" ]; then
-		[ "$_got" = "$_sum" ] || { echo "$1: sha256 $_got, expected $_sum"; exit 1; }
+		[ "$_got" = "$_sum" ] || { echo "$_n: sha256 $_got, expected $_sum"; exit 1; }
 	else
-		echo "sha256 $1 $_got (not pinned in versions.sh)"
+		echo "sha256 $_n $_got (not pinned in versions.sh)"
 	fi
 }
 unpack() {	# archive dir: unpack once into $SRC/dir
@@ -98,7 +98,7 @@ EXTRA_LIBS="-lz -ldl"
 [ -f "$B/libsframe/.libs/libsframe.a" ] && EXTRA_LIBS="$B/libsframe/.libs/libsframe.a $EXTRA_LIBS"
 run elf2flt-configure ./configure --target=$TARGET --prefix="$PREFIX" \
 	--with-bfd-include-dir="$B/bfd" --with-binutils-include-dir="$SRC/binutils-$BINUTILS_V/include" \
-	--with-libbfd="$B/bfd/libbfd.a" --with-libiberty="$B/libiberty/libiberty.a" --disable-werror LIBS="$EXTRA_LIBS"
+	--with-libbfd="$B/bfd/.libs/libbfd.a" --with-libiberty="$B/libiberty/libiberty.a" --disable-werror LIBS="$EXTRA_LIBS"
 run elf2flt-make make -j$JOBS
 run elf2flt-install make install
 [ -x "$PREFIX/bin/$TARGET-elf2flt" ] && [ -x "$PREFIX/bin/$TARGET-flthdr" ] || { echo "elf2flt not installed"; exit 1; }
