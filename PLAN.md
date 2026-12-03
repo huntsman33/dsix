@@ -107,7 +107,7 @@ touch calibration.
 
 The 2008 gcc 4.0.4 can't build most modern software, which limits what packages can exist. Details: [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md).
 
-**Status (2026-12-03): runs on the console.** cxxtest passes 6 of 6 on the DSi, and abitest passes 25 of 29. The four failures are fixed in the toolchain or the test (docs/TOOLCHAIN.md, Results). GCC 15.2 (C, C++), binutils 2.42, elf2flt 2024.02 and uClibc-ng 1.0.57,
+**Status (2026-12-04): done.** On the DSi, cxxtest passes 6 of 6 and abitest passes 28 of 28, with epoll skipped because the kernel has none. The first console run found four failures, now fixed in the toolchain or the test (docs/TOOLCHAIN.md, Results). GCC 15.2 (C, C++), binutils 2.42, elf2flt 2024.02 and uClibc-ng 1.0.57,
 built by `scripts/modern/build-toolchain.sh` on the host (no Docker) and in CI (job `modern`, cached).
 
 1. ✓ A modern cross toolchain (GCC + binutils + uClibc-ng + elf2flt) for ARMv5TE, no MMU, flat binaries, in CI.

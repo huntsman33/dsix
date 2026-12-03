@@ -125,3 +125,6 @@ TCP connect over Wi-Fi pass. Each of the four failures has a cause:
 | RSA-2048 verify | 73.5 ms | 33.3 ms | 2.21× |
 
 Public-key operations take about half the time, and that is most of a TLS handshake.
+
+**Console retest, 2026-12-04 (CI run 47119459939, abitest 1.1):** abitest passed 28, failed 0, skipped 1 (epoll). udp now passes
+through `socketcall`, and vfork+exec runs its child (exit 42).
