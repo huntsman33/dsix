@@ -1,0 +1,4 @@
+Name: dsget-modern
+Version: 1.0
+Depends:
+Description: dsget built with the modern toolchain (GCC 15), as /usr/local/bin/dsget-modern, to compare with /usr/bin/dsget

@@ -1,0 +1,37 @@
+# Sourced by scripts/build-packages.sh with the modern toolchain (docs/TOOLCHAIN.md), in a copy of this folder.
+# The same applets as the ROM's BusyBox (scripts/busybox.config), without the 2008 compiler's options, as one flat binary.
+set -e
+V=busybox-1.37.0
+rm -rf $V && tar -xjf $V.tar.bz2
+cd $V
+make allnoconfig > /dev/null
+{ grep -v "^CONFIG_EXTRA_CFLAGS=" "$DSIX_ROOT/scripts/busybox.config"
+  echo 'CONFIG_EXTRA_CFLAGS="-Dre_exec=bb_re_exec"'
+  echo 'CONFIG_STATIC=y'; } > ../fragment.config
+while IFS= read -r l; do	# as scripts/build-busybox.sh: each line replaces allnoconfig's line for that option
+	case "$l" in
+	CONFIG_*=*) k=${l%%=*} ;;
+	"# CONFIG_"*" is not set") k=${l#\# }; k=${k%% *} ;;
+	*) continue ;;
+	esac
+	sed -i "/^$k=/d;/^# $k is not set/d" .config
+	echo "$l" >> .config
+done < ../fragment.config
+yes "" | make oldconfig > /dev/null
+# the compiler: the final link becomes a flat binary (elf2flt links with -r, which refuses --gc-sections, so that flag goes)
+cat > ../cc.sh <<EOC
+#!/bin/sh
+case " \$* " in
+*" -o busybox_unstripped "*)
+	for a; do shift; [ "\$a" = "-Wl,--gc-sections" ] || set -- "\$@" "\$a"; done
+	exec $TARGET-gcc -mcpu=arm946e-s -marm "\$@" -Wl,-elf2flt="-r -s 32768" ;;
+esac
+exec $TARGET-gcc -mcpu=arm946e-s -marm "\$@"
+EOC
+chmod +x ../cc.sh
+make -j$(nproc) SKIP_STRIP=y CROSS_COMPILE=$TARGET- CC="$PWD/../cc.sh" HOSTCC=gcc > ../build.log 2>&1 || { tail -40 ../build.log; exit 1; }
+head -c 4 busybox_unstripped | grep -q bFLT || { echo "busybox is not a flat binary"; exit 1; }
+cd ..
+mkdir -p root/usr/local/bin
+cp $V/busybox_unstripped root/usr/local/bin/busybox-modern
+rm -rf $V $V.tar.bz2

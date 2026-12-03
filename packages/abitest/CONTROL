@@ -1,0 +1,4 @@
+Name: abitest
+Version: 1.0
+Depends:
+Description: Checks programs from the modern toolchain against the DSi's kernel (abitest; cxxtest for C++)

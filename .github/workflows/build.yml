@@ -54,13 +54,74 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  # The modern userland toolchain (docs/TOOLCHAIN.md): GCC 15 + uClibc-ng for flat binaries on the 2.6.14 kernel, built on the
+  # runner (about 40 minutes, then cached while scripts/modern/ is unchanged), its tests under qemu-arm, and the packages
+  # with a build-modern script. The packages job publishes those with the others.
+  modern:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential bison flex gawk texinfo xz-utils libgmp-dev libmpfr-dev libmpc-dev \
+            zlib1g-dev autoconf automake libtool qemu-user
+
+      - name: Cache sources
+        uses: actions/cache@v4
+        with:
+          path: work/modern/src
+          key: modern-src-${{ hashFiles('scripts/modern/versions.sh') }}
+
+      - name: Restore toolchain
+        id: tc
+        uses: actions/cache/restore@v4
+        with:
+          path: work/modern/toolchain
+          key: modern-toolchain-${{ hashFiles('scripts/modern/**', '!scripts/modern/test-qemu.sh') }}
+
+      - name: Toolchain
+        run: scripts/modern/build-toolchain.sh
+
+      # saved as soon as it is built, so a failing test or package does not cost another toolchain build
+      - name: Save toolchain
+        if: steps.tc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: work/modern/toolchain
+          key: modern-toolchain-${{ hashFiles('scripts/modern/**', '!scripts/modern/test-qemu.sh') }}
+
+      - name: Tests under qemu-arm
+        run: scripts/modern/test-qemu.sh
+
+      - name: Packages
+        run: |
+          scripts/build-packages.sh --modern 2>&1 | tee work/modern/logs/packages.log
+          test -f out/packages-modern/INDEX
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsix-modern-${{ github.sha }}
+          path: |
+            out/packages-modern
+            work/modern/test
+            work/modern/logs
+            work/modern/toolchain/dsix-toolchain.txt
+          if-no-files-found: warn
+          retention-days: 30
+
   # dspkg (docs/DSPKG.md): sign the packages the dsi build made and put them on the "packages" release, where the DSi's
   # /etc/dspkg/sources points. Runs for main, and for any branch when started by hand (Actions > build > Run workflow).
   # Needs the repository secret DSPKG_SIGNING_KEY (the PEM text of ~/.dspkg/dsix.pem from scripts/dspkg-tool.py keygen);
   # without it the job only says so.
   packages:
-    needs: build
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    needs: [build, modern]
+    # published even when the modern job failed (then without its packages), never when the DSi build failed
+    if: always() && needs.build.result == 'success' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -75,6 +136,12 @@ jobs:
           name: dsix-dsi-${{ github.sha }}
           path: artifact
 
+      - uses: actions/download-artifact@v4
+        if: needs.modern.result == 'success'
+        with:
+          name: dsix-modern-${{ github.sha }}
+          path: modern
+
       - name: Sign and publish
         run: |
           if [ -z "$DSPKG_SIGNING_KEY" ]; then
@@ -83,6 +150,9 @@ jobs:
           fi
           REPO=$(dirname "$(find artifact -path '*/packages/INDEX' | head -1)")
           [ -f "$REPO/INDEX" ] || { echo "::error::no packages/INDEX in the build artifact"; exit 1; }
+          # the modern toolchain's packages join the same index
+          M=$(dirname "$(find modern -path '*/packages-modern/INDEX' 2>/dev/null | head -1)")
+          if [ -f "$M/INDEX" ]; then cp "$M"/*.dspkg "$REPO"/; else echo "::warning::no modern packages (the modern job failed)"; fi
           python3 scripts/dspkg-tool.py index "$REPO"
           PEM=$(mktemp); printf '%s\n' "$DSPKG_SIGNING_KEY" > "$PEM"
           PUB=$(python3 scripts/dspkg-tool.py pubkey "$PEM"); rm -f "$PEM"

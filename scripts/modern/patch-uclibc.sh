@@ -1,0 +1,74 @@
+#!/bin/sh
+# Adapts a uClibc-ng source tree to the DSi's kernel (docs/TOOLCHAIN.md, "The kernel ABI"). The C library is compiled as EABI code,
+# like the programs, but the DSi's Linux 2.6.14 only takes old-ABI (OABI) system calls and lays out a few structures the old way:
+#   1. every system call becomes "swi #0x900000+n": INTERNAL_SYSCALL_RAW/NCS are replaced (syscalls-oabi.h), syscall() too
+#      (syscall.S), and the assembly files' EABI branches are switched off (__ARM_EABI__ -> __DSIX_EABI_KERNEL__, never defined)
+#      in the files that make system calls, so their old-ABI branches are used. 64-bit arguments are then passed without the
+#      EABI register-pair padding (__UCLIBC_SYSCALL_ALIGN_64BIT__ off), as the old kernel expects.
+#   2. struct kernel_stat64 (stat64), struct flock64 (fcntl locks) and struct epoll_event get the old layout, where a 64-bit
+#      field only needs 4-byte alignment; struct sembuf is padded to the old 8 bytes; uname() gets a big enough buffer (uname.c).
+# The build checks the result: no EABI "svc 0" may be left in libc.a (build-toolchain.sh), and the tests run under qemu-arm,
+# which handles an old-ABI call the way an old kernel does (tests/modern/abitest.c).
+# Usage: patch-uclibc.sh UCLIBC-SOURCE-DIR
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd)
+cd "$1"
+A=libc/sysdeps/linux/arm
+C=libc/sysdeps/linux/common
+[ -f $A/bits/syscalls.h ] && [ -f $A/sysdep.h ] || { echo "patch-uclibc: no $A/bits/syscalls.h or sysdep.h: not a uClibc-ng tree?"; exit 1; }
+[ -f .dsix-patched ] && { echo "patch-uclibc: already patched"; exit 0; }
+warn() { echo "patch-uclibc: WARNING: $*"; }
+
+echo "== 1. system calls"
+# the files whose __ARM_EABI__ is about the kernel interface, not the C ABI
+FILES="$A/sysdep.h $A/bits/kernel_stat.h $A/bits/uClibc_arch_features.h $A/bits/stat.h"
+FILES="$FILES $(grep -lE '\b(swi|svc)\b' $A/*.S $A/*.c 2>/dev/null | grep -v syscall-eabi.S || true)"
+FILES="$FILES $(grep -l __ARM_EABI__ $C/*.c 2>/dev/null || true)"
+for f in $FILES; do
+	[ -f "$f" ] || continue
+	if grep -q __ARM_EABI__ "$f"; then
+		echo "-- $f:"; grep -n __ARM_EABI__ "$f" | sed 's/^/   /'
+		sed -i 's/__ARM_EABI__/__DSIX_EABI_KERNEL__/g' "$f"
+	fi
+done
+cat "$HERE/syscalls-oabi.h" >> $A/bits/syscalls.h
+if [ -f $A/syscall-eabi.S ]; then
+	cp "$HERE/syscall.S" $A/syscall-eabi.S
+	echo "-- $A/syscall-eabi.S replaced"
+else
+	warn "no $A/syscall-eabi.S; syscall() comes from:"; grep -rn "syscall" $A/Makefile.arch || true
+fi
+
+echo "== 2. structures"
+# struct kernel_stat64: uClibc-ng packs it for the old ABI under "#ifndef __ARM_EABI__" (switched above); if it does not, pack it
+if grep -q "packed" $A/bits/kernel_stat.h; then
+	echo "-- kernel_stat64: packed (old layout)"; grep -n "packed\|DSIX" $A/bits/kernel_stat.h | sed 's/^/   /'
+else
+	perl -0pi -e 's/(struct kernel_stat64\s*\{[^}]*\})\s*;/$1 __attribute__((__packed__, __aligned__(4)));/ or die "no struct kernel_stat64\n"' $A/bits/kernel_stat.h
+	echo "-- kernel_stat64: packed by patch-uclibc"
+fi
+# add an attribute after the closing brace of a structure, in whichever header defines it
+attr() {	# struct-name attribute file...
+	_s=$1; _a=$2; shift 2
+	for _f; do
+		[ -f "$_f" ] || continue
+		if perl -0pi -e '$n = s/(struct '"$_s"'\s*\{[^}]*\})\s*(__EPOLL_PACKED)?\s*;/$1 '"$_a"';/g; END { exit($n ? 0 : 1) }' "$_f"; then
+			echo "-- struct $_s: $_a ($_f)"; return 0
+		fi
+	done
+	warn "struct $_s not found in $*"
+}
+attr flock "__attribute__((__packed__, __aligned__(4)))" $A/bits/fcntl.h $C/bits/fcntl.h include/bits/fcntl.h
+attr flock64 "__attribute__((__packed__, __aligned__(4)))" $A/bits/fcntl.h $C/bits/fcntl.h include/bits/fcntl.h
+attr epoll_event "__attribute__((__packed__, __aligned__(4)))" $C/sys/epoll.h include/sys/epoll.h $A/sys/epoll.h
+attr sembuf "__attribute__((__aligned__(4)))" include/sys/sem.h $C/bits/sem.h $A/bits/sem.h include/bits/sem.h
+if grep -q "_syscall1(int, uname" $C/uname.c 2>/dev/null; then
+	cp "$HERE/uname.c" $C/uname.c; echo "-- uname.c replaced"
+else
+	warn "$C/uname.c is not the one-line syscall expected; uname() left as it is"; cat $C/uname.c 2>/dev/null | head -20
+fi
+
+echo "== checks"
+grep -n "ALIGN_64BIT\|DSIX_EABI" $A/bits/uClibc_arch_features.h | sed 's/^/   /' || true
+grep -rn "__ARM_EABI__" $C/*.c $A/*.c $A/*.S 2>/dev/null | grep -v aeabi_ | sed 's/^/   left: /' | head -20 || true
+touch .dsix-patched
