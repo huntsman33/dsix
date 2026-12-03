@@ -34,15 +34,22 @@ for f in $FILES; do
 	fi
 done
 cat "$HERE/syscalls-oabi.h" >> $A/bits/syscalls.h
-# the assembly files' DO_CALL: the old-ABI form. sysdep.h's own choice does not reach every .S file (another sysdep.h defines it), so
+# the assembly files' DO_CALL: the old-ABI form. bits/syscalls.h defines a second DO_CALL for assembly, with one argument, so
 # each .S that uses DO_CALL includes this header after its own includes.
 cat > $A/dsix-oabi-call.h <<'EOS'
 /* added by scripts/modern/patch-uclibc.sh: old-ABI system calls (swi #0x900000+n) for the DSi's 2.6.14 kernel */
 #undef DO_CALL
-#define DO_CALL(syscall_name, args)		\
-    DOARGS_##args				\
-    swi SYS_ify (syscall_name);			\
-    UNDOARGS_##args
+/* DO_CALL(name) as in bits/syscalls.h, or DO_CALL(name, nargs) as in sysdep.h (which moves the 5th+ arguments into r4-r6) */
+#define DO_CALL(syscall_name, args...) __DSIX_DO_CALL_##args(syscall_name)
+#define __DSIX_DO_CALL_(name) swi SYS_ify (name);
+#define __DSIX_DO_CALL_0(name) DOARGS_0 swi SYS_ify (name); UNDOARGS_0
+#define __DSIX_DO_CALL_1(name) DOARGS_1 swi SYS_ify (name); UNDOARGS_1
+#define __DSIX_DO_CALL_2(name) DOARGS_2 swi SYS_ify (name); UNDOARGS_2
+#define __DSIX_DO_CALL_3(name) DOARGS_3 swi SYS_ify (name); UNDOARGS_3
+#define __DSIX_DO_CALL_4(name) DOARGS_4 swi SYS_ify (name); UNDOARGS_4
+#define __DSIX_DO_CALL_5(name) DOARGS_5 swi SYS_ify (name); UNDOARGS_5
+#define __DSIX_DO_CALL_6(name) DOARGS_6 swi SYS_ify (name); UNDOARGS_6
+#define __DSIX_DO_CALL_7(name) DOARGS_7 swi SYS_ify (name); UNDOARGS_7
 EOS
 echo "-- DO_CALL is defined in:"; grep -rln "define[[:space:]]*DO_CALL" libc ldso libpthread include 2>/dev/null | sed 's/^/   /'
 for f in $(grep -l "DO_CALL" $A/*.S); do
