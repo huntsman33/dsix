@@ -153,7 +153,13 @@ $TARGET-objdump -d "$L/libc.a" > "$LOGS/libc-disassembly.txt"
 gawk '/file format/ { obj = $1 } /^[0-9a-f]+ <.*>:$/ { fn = $2 } $0 ~ /\t(svc|swi)[ \t]/ { n++; v = $NF; sub(/^#/, "", v); x = strtonum(v)
 	if (x < 0x900000 || x > 0x9fffff) { bad++; print "EABI or unknown system call in " obj " " fn ": " $0 } }
 	END { printf "libc.a: %d system call instructions, %d not old-ABI\n", n, bad; exit (bad > 0 || n < 50) }' "$LOGS/libc-disassembly.txt" ||
-	{ echo "libc.a still makes EABI system calls (above): see patch-uclibc.sh"; exit 1; }
+	{ echo "libc.a still makes EABI system calls (above): see patch-uclibc.sh. Details:"
+	  mkdir -p "$BUILD/bad" && cd "$BUILD/bad" && $TARGET-ar x "$L/libc.a" sigrestorer.os vfork.os 2>/dev/null
+	  $TARGET-objdump -dr sigrestorer.os vfork.os 2>&1 | head -60
+	  grep -n "sigreturn\|vfork" "$SYSROOT/usr/include/bits/sysnum.h" "$SYSROOT/usr/include/asm/unistd.h" | head
+	  cd "$BUILD/uclibc" && sed -n '30,90p' libc/sysdeps/linux/arm/sigrestorer.S
+	  grep -n "SYS_ify\|include" libc/sysdeps/linux/arm/sysdep.h | head -20
+	  exit 1; }
 # our crt1: an 8-byte aligned stack, both stack layouts (dsix_start.S); uClibc-ng's is kept as crt1-uclibc.o
 mv "$L/crt1.o" "$L/crt1-uclibc.o"
 $TARGET-gcc -c "$HERE/dsix_start.S" -o "$L/crt1.o"
