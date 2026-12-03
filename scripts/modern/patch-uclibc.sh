@@ -34,18 +34,23 @@ for f in $FILES; do
 	fi
 done
 cat "$HERE/syscalls-oabi.h" >> $A/bits/syscalls.h
-# the assembly files' DO_CALL: the old-ABI form, whatever sysdep.h chose above
-cat >> $A/sysdep.h <<'EOS'
-
+# the assembly files' DO_CALL: the old-ABI form. sysdep.h's own choice does not reach every .S file (another sysdep.h defines it), so
+# each .S that uses DO_CALL includes this header after its own includes.
+cat > $A/dsix-oabi-call.h <<'EOS'
 /* added by scripts/modern/patch-uclibc.sh: old-ABI system calls (swi #0x900000+n) for the DSi's 2.6.14 kernel */
-#ifdef __ASSEMBLER__
 #undef DO_CALL
 #define DO_CALL(syscall_name, args)		\
     DOARGS_##args				\
     swi SYS_ify (syscall_name);			\
     UNDOARGS_##args
-#endif
 EOS
+echo "-- DO_CALL is defined in:"; grep -rln "define[[:space:]]*DO_CALL" libc ldso libpthread include 2>/dev/null | sed 's/^/   /'
+for f in $(grep -l "DO_CALL" $A/*.S); do
+	n=$(grep -n "^#[[:space:]]*include" "$f" | tail -1 | cut -d: -f1)
+	[ -n "$n" ] || { warn "$f: no #include to follow"; continue; }
+	sed -i "${n}a #include \"dsix-oabi-call.h\"" "$f"
+	echo "-- $f: old-ABI DO_CALL"
+done
 if [ -f $A/syscall-eabi.S ]; then
 	cp "$HERE/syscall.S" $A/syscall-eabi.S
 	echo "-- $A/syscall-eabi.S replaced"
