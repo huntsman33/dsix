@@ -70,6 +70,19 @@ else
 	warn "$C/uname.c is not the one-line syscall expected; uname() left as it is"; cat $C/uname.c 2>/dev/null | head -20
 fi
 
+# *at calls the 2.6.14 kernel lacks: some files call them without an #ifdef (renameat falls back to renameat2); those become
+# functions that fail with ENOSYS. oabi-headers.py removed the numbers, so uClibc-ng's other files leave these calls out.
+stub() {	# file function return-type args (prototype text)
+	_f=$C/$1.c
+	[ -f "$_f" ] || return 0
+	_h=$(grep -o "libc_hidden_def *( *$2 *)" "$_f" || true)
+	{ echo "/* $2: not in the DSi's 2.6.14 kernel (scripts/modern/patch-uclibc.sh) */"
+	  echo "#include <sys/syscall.h>"; echo "#include <errno.h>"; echo "$3"
+	  echo "$4 { __set_errno(ENOSYS); return -1; }"; echo "$_h"; } > "$_f"
+	echo "-- $_f: $2 fails with ENOSYS"
+}
+stub renameat renameat "#include <stdio.h>" "int renameat(int oldfd, const char *old, int newfd, const char *new)"
+
 echo "== checks"
 grep -n "ALIGN_64BIT\|DSIX_EABI" $A/bits/uClibc_arch_features.h | sed 's/^/   /' || true
 grep -rn "__ARM_EABI__" $C/*.c $A/*.c $A/*.S 2>/dev/null | grep -v aeabi_ | sed 's/^/   left: /' | head -20 || true
