@@ -2,7 +2,7 @@
 # dspkg: the DSi package manager (docs/DSPKG.md).
 # Packages come from the sources in /etc/dspkg/sources (GitHub Releases over HTTPS, or a PC over HTTP). Trust comes from the index:
 # it must carry a good Ed25519 signature (dsverify) by the source's key in /etc/dspkg/keys/, and every package must match the
-# SHA-256 the index gives for it. BusyBox wget does not check TLS certificates, so the signature is what matters.
+# SHA-256 the index gives for it. dsget checks TLS certificates, BusyBox wget (the fallback) does not: the signature is what matters.
 # Packages install only under /usr/local and /opt; /var/lib/dspkg/installed/NAME.files lists every file, so remove leaves nothing.
 # hush, not /bin/sh (the ROM's /bin/sh is BusyBox 1.00 msh, without functions or $(( ))).
 VERSION=1
@@ -29,6 +29,34 @@ lock() {
 	LOCKED=1
 }
 unlock() { [ "$LOCKED" = 1 ] && rmdir "$VAR/lock" 2>/dev/null; LOCKED=0; rm -rf "$STAGE"; }
+
+# Downloads use dsget (tools/dsget, docs/DSGET.md) when it is installed: certificates checked against /usr/share/dsget/roots.pem,
+# one run for several files (kept-alive connections) and TLS sessions resumed from the last run ($VAR/tls-sessions).
+# Otherwise BusyBox wget, one connection per file. DSPKG_WGET=1 forces wget; DSPKG_VERBOSE=1 shows dsget's connection timings.
+DSGET=""
+[ "${DSPKG_WGET:-0}" = 1 ] || DSGET=$(which dsget 2>/dev/null)
+
+# fetch_many URL FILE [URL FILE]...: download each (no spaces in URLs or names)
+fetch_many() {
+	if [ -z "$DSGET" ]; then
+		while [ $# -ge 2 ]; do
+			fetch "$1" "$2" || return 1
+			shift 2
+		done
+		return 0
+	fi
+	_fa=""
+	while [ $# -ge 2 ]; do
+		_fa="$_fa -o $2 $1"
+		shift 2
+	done
+	_fv=""
+	[ "${DSPKG_VERBOSE:-0}" = 1 ] && _fv=-v
+	if ! "$DSGET" $_fv -T 60 -U "dspkg/$VERSION" -s "$VAR/tls-sessions" $_fa; then
+		echo "  FAILED (dsget; DSPKG_WGET=1 tries BusyBox wget)" >&2
+		return 1
+	fi
+}
 
 # fetch URL FILE: download with BusyBox wget, print the time it took
 fetch() {
@@ -73,7 +101,7 @@ cmd_update() {
 	while read name url key; do
 		say "$name: $url"
 		t=$LISTS/$name.new
-		if ! fetch "$url/INDEX" "$t" || ! fetch "$url/INDEX.sig" "$t.sig"; then
+		if ! fetch_many "$url/INDEX" "$t" "$url/INDEX.sig" "$t.sig"; then
 			echo "$name: download failed, keeping the old index" >&2; bad=$(( bad + 1 )); continue
 		fi
 		if [ ! -f "$ETC/keys/$key.pub" ]; then
@@ -217,13 +245,15 @@ install_one() {
 	say "$n $ver${old:+ (replacing $old)}: from $src"
 	# room: the download and the unpacked files (plus 10%) on disk; the largest program in RAM
 	f=$(disk_free)
-	if [ -n "$f" ] && [ $(( size / 1024 + isize + isize / 10 + 64 )) -gt "$f" ] && [ "$FORCE" != 1 ]; then
-		die "$n needs about $(( size / 1024 + isize )) KB on disk, $f KB free (-f to try anyway)"
+	dl=$(( size / 1024 ))
+	[ -f "$CACHE/$file" ] && dl=0	# already downloaded (prefetch)
+	if [ -n "$f" ] && [ $(( dl + isize + isize / 10 + 64 )) -gt "$f" ] && [ "$FORCE" != 1 ]; then
+		die "$n needs about $(( dl + isize )) KB on disk, $f KB free (-f to try anyway)"
 	fi
 	if [ "${ram:-0}" -gt 0 ] && [ "$ram" -gt "$(ram_free)" ] && [ "$FORCE" != 1 ]; then
 		die "$n needs about $ram KB of RAM to run, $(ram_free) KB free (-f to install anyway)"
 	fi
-	fetch "$url/$file" "$CACHE/$file" || die "download of $file failed"
+	[ -f "$CACHE/$file" ] || fetch_many "$url/$file" "$CACHE/$file" || die "download of $file failed"
 	set -- $(sha256sum "$CACHE/$file")
 	if [ "$1" != "$sha" ]; then
 		rm -f "$CACHE/$file"
@@ -275,6 +305,29 @@ install_one() {
 	say "  installed: $(wc -l < "$DB/$n.files" | tr -d ' ') files"
 }
 
+# prefetch: with dsget, download every package in $ORDER in one run (shared connections) before installing them one by one.
+# The RAM checks come first; when all the downloads don't fit on the disk at once, install_one fetches each in turn instead.
+prefetch() {
+	[ -n "$DSGET" ] || return 0
+	_pl=""; _pk=0; _pc=0
+	for _pn in $ORDER; do
+		set -- $(lookup "$_pn")	# SOURCE URL NAME VERSION SIZE SHA ISIZE RAM DEPENDS...
+		_pf=$CACHE/${_pn}_$4.dspkg
+		[ -f "$_pf" ] && continue
+		if [ "${8:-0}" -gt 0 ] && [ "$8" -gt "$(ram_free)" ] && [ "$FORCE" != 1 ]; then
+			die "$_pn needs about $8 KB of RAM to run, $(ram_free) KB free (-f to install anyway)"
+		fi
+		_pl="$_pl $2/${_pn}_$4.dspkg $_pf"
+		_pk=$(( _pk + $5 / 1024 + 1 ))
+		_pc=$(( _pc + 1 ))
+	done
+	[ "$_pc" -gt 1 ] || return 0	# one file: install_one fetches it after its own checks
+	_f=$(disk_free)
+	[ -n "$_f" ] && [ $(( _pk + 64 )) -gt "$_f" ] && return 0
+	say "downloading $_pc packages"
+	fetch_many $_pl || die "download failed"
+}
+
 cmd_install() {
 	[ -n "$1" ] || die "usage: dspkg install NAME..."
 	lock
@@ -282,6 +335,7 @@ cmd_install() {
 	for n; do resolve "$n"; done
 	if [ -z "$ORDER" ]; then say "already installed and up to date: $*"; unlock; return 0; fi
 	say "to install:$ORDER"
+	prefetch
 	for n in $ORDER; do install_one "$n"; done
 	unlock
 }
@@ -336,6 +390,7 @@ cmd_upgrade() {
 	done
 	if [ -z "$ORDER" ]; then say "everything is up to date"; unlock; return 0; fi
 	say "to upgrade:$ORDER"
+	prefetch
 	for n in $ORDER; do install_one "$n"; done
 	unlock
 }

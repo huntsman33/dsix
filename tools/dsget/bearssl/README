@@ -1,0 +1,5 @@
+BearSSL 0.6 (https://bearssl.org/, MIT licence: LICENSE.txt), by Thomas Pornin.
+
+Only the files dsget links are here: inc/ (all headers) and the src/ files that dsget.c and https.c pull in when linked
+against the full library, unchanged. The source came from Ubuntu's bearssl_0.6+dfsg.1.orig.tar.xz, which is the upstream
+0.6 tarball minus T0Comp.exe (a prebuilt binary). To add a file: take it from the same release into the same path.

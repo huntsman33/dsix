@@ -21,14 +21,15 @@ options: -f force (disk/RAM checks, conflicts, dependents)   -r reinstall
 
 | Where | What |
 |---|---|
-| `rootfs/usr/bin/dspkg` | the client, a BusyBox `hush` script (`wget`, `tar`, `sha256sum`, `awk`) |
+| `rootfs/usr/bin/dspkg` | the client, a BusyBox `hush` script (`dsget` or `wget`, `tar`, `sha256sum`, `awk`) |
+| `tools/dsget/` | `dsget`, the HTTPS downloader on BearSSL ([DSGET.md](DSGET.md)) |
 | `tools/dsverify/` | `dsverify`, the Ed25519 signature check in C: Monocypher 4.0.3 (CC0 / BSD-2, `LICENSE.monocypher`) plus SHA-512. `dsverify -t` runs the RFC 8032 test vectors and prints how long one check takes |
 | `rootfs/etc/dspkg/sources` | where packages come from |
 | `rootfs/etc/dspkg/keys/NAME.pub` | the public keys indexes must be signed with (64 hex digits) |
 | `scripts/dspkg-tool.py` | host side, Python 3 + the `openssl` command: `keygen`, `pack`, `index`, `sign`, `verify`, `serve` |
 | `packages/NAME/` | package sources: `CONTROL`, and files under `root/` or a `build` script (see `packages/hello/`) |
 | `scripts/build-packages.sh` | builds every package with the DSi compiler into `out/packages/` (CI runs it) |
-| `scripts/install-dspkg.sh` | writes dspkg, its keys and `dsverify` into a card's `ROOTFS.IMG` |
+| `scripts/install-dspkg.sh` | writes dspkg, its keys, `dsverify`, `dsget` and dsget's roots into a card's `ROOTFS.IMG` |
 | `.github/workflows/build.yml`, job `packages` | signs the CI-built packages and uploads them to the `packages` release |
 
 ## Where packages come from, and why they can be trusted
@@ -49,9 +50,10 @@ The trust comes from signatures instead:
 4. Before unpacking, every path in the package must be under `usr/local/` or `opt/`, without `..`; symbolic links may only point
    inside their own directory; hard links and device files are refused.
 
-Later (if TLS handshakes turn out to dominate download time, see "Measuring" below): a small C fetcher on BearSSL with
-keep-alive, session resumption and real certificate checks against pinned roots. GitHub release downloads redirect from
-`github.com` to a download host, so with BusyBox each file costs two TLS handshakes.
+`dsget` ([DSGET.md](DSGET.md)), a small downloader on BearSSL, now does check certificates (against the roots in
+`/usr/share/dsget/roots.pem`), keeps connections alive across the files of one run and resumes TLS sessions. dspkg uses it when
+`/usr/bin/dsget` exists (`DSPKG_WGET=1` forces wget, `DSPKG_VERBOSE=1` shows dsget's timings). The signature checks above stay
+exactly as they are: a valid certificate only says the file came from GitHub, the signature says it came from the dsix key.
 
 ## Formats
 
@@ -89,6 +91,7 @@ signature of the whole `INDEX` file as 128 hex digits.
 | `installed/NAME.files` | every file and link it installed (absolute paths): `remove` deletes exactly these |
 | `installed/NAME.dirs` | its directories: `remove` deletes those left empty (deepest first), except `/usr/local`, `/usr/local/bin` and the other standard ones |
 | `cache/` | downloads, deleted after installing |
+| `tls-sessions` | dsget's TLS sessions, for resuming on the next run (mode 0600: it holds session secrets) |
 | `lock` | a directory, while dspkg runs |
 
 ## Install, step by step
