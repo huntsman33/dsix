@@ -1,0 +1,33 @@
+# Settings for the Claude CLI (docs/CLAUDE-CLI.md). Copy to /var/lib/claude/config and change what you need:
+#   cp /usr/local/share/claude/config.example /var/lib/claude/config && vi /var/lib/claude/config
+# Lines are key=value; # starts a comment. The values shown are the defaults.
+
+# The model and how hard it thinks (low, medium, high, xhigh, max). Lower effort answers faster and costs less.
+#model=claude-opus-5-5
+#effort=medium
+#max_tokens=64000
+# 1: show Claude's typographic quotes and dashes as plain ASCII (the console font has nothing else)
+#ascii=1
+# server-side refusal fallbacks (another model answers when a request is declined); 0 turns them off
+#fallbacks=1
+
+# Where Claude works. The folder is made for the sandbox user (uid/gid below) the first time.
+#workspace=/home/claude
+#sandbox_uid=2000
+#sandbox_gid=2000
+# 1: Claude's sandboxed commands run without asking (system commands outside the sandbox are always asked)
+#auto_approve=0
+# limits for Claude's commands: seconds, the largest file one may write (KB), processes at once
+#command_timeout=120
+#max_file_kb=4096
+#max_processes=16
+#shell=/bin/hush
+# the editor for /edit (default: busybox-modern vi when installed, else vi)
+#editor=busybox-modern vi
+# screen width for word wrapping (default: the terminal's; 0: no wrapping)
+#columns=
+
+# The API key is NOT set here: it lives in /var/lib/claude/api-key (one line, owned by root, mode 0600).
+#key_file=/var/lib/claude/api-key
+#roots=/usr/share/dsget/roots.pem
+#api_url=https://api.anthropic.com/v1/messages

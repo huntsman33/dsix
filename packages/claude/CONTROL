@@ -1,0 +1,4 @@
+Name: claude
+Version: 1.2
+Depends: busybox-modern
+Description: Claude on the DSi: chat, and scripts Claude writes and runs in a sandboxed workspace (/edit opens them in vi)

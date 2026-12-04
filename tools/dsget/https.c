@@ -630,7 +630,7 @@ static int resolve(hc_client *cl, const char *host, struct in_addr *a)
 	return 0;
 }
 
-static int wait_fd(int fd, int events, int ms)
+static int wait_fd(hc_client *cl, int fd, int events, int ms)
 {
 	struct pollfd p;
 	int r;
@@ -639,8 +639,11 @@ static int wait_fd(int fd, int events, int ms)
 		p.events = events;
 		p.revents = 0;
 		r = poll(&p, 1, ms);
-		if (r < 0 && errno == EINTR)
+		if (r < 0 && errno == EINTR) {
+			if (cl && cl->cancel && *cl->cancel)
+				return -1;	/* the program was told to stop (Ctrl-C in the Claude CLI) */
 			continue;
+		}
 		return r;	/* 1 ready, 0 timeout, -1 error */
 	}
 }
@@ -669,7 +672,7 @@ static int tcp_connect(hc_client *cl, const char *host, unsigned port)
 			close(fd);
 			return -1;
 		}
-		if (wait_fd(fd, POLLOUT, cl->timeout_ms) <= 0) {
+		if (wait_fd(cl, fd, POLLOUT, cl->timeout_ms) <= 0) {
 			seterr(cl, "connect to %s: timed out%s", host, NULL);
 			close(fd);
 			return -1;
@@ -691,7 +694,7 @@ static int sock_read(void *ctx, unsigned char *buf, size_t len)
 	hc_conn *c = ctx;
 	for (;;) {
 		ssize_t n;
-		int w = wait_fd(c->fd, POLLIN, c->cl->timeout_ms);
+		int w = wait_fd(c->cl, c->fd, POLLIN, c->cl->timeout_ms);
 		if (w == 0) {
 			c->timedout = 1;
 			return -1;
@@ -712,7 +715,7 @@ static int sock_write(void *ctx, const unsigned char *buf, size_t len)
 	hc_conn *c = ctx;
 	for (;;) {
 		ssize_t n;
-		int w = wait_fd(c->fd, POLLOUT, c->cl->timeout_ms);
+		int w = wait_fd(c->cl, c->fd, POLLOUT, c->cl->timeout_ms);
 		if (w == 0) {
 			c->timedout = 1;
 			return -1;
@@ -937,7 +940,7 @@ static hc_conn *conn_open(hc_client *cl, int tls, const char *host, unsigned por
 /* an idle connection the server has closed shows as readable (end of stream or a close_notify) */
 static int conn_stale(hc_conn *c)
 {
-	return c->dead || c->rpos < c->rlen || wait_fd(c->fd, POLLIN, 0) != 0;
+	return c->dead || c->rpos < c->rlen || wait_fd(NULL, c->fd, POLLIN, 0) != 0;
 }
 
 static hc_conn *conn_get(hc_client *cl, int tls, const char *host, unsigned port, int *reused)

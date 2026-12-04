@@ -1,0 +1,17 @@
+# Sourced by scripts/build-packages.sh with the modern toolchain (docs/TOOLCHAIN.md), in a copy of this folder.
+# The Claude CLI (tools/claude/, docs/CLAUDE-CLI.md) with dsget's HTTPS client and BearSSL (tools/dsget/).
+set -e
+T=$(date +%s)	# certificates are checked as of this time when the DSi's clock is behind it
+rm -rf src obj && mkdir src obj
+cp -r "$DSIX_ROOT/tools/claude" src/claude
+cp -r "$DSIX_ROOT/tools/dsget" src/dsget
+for c in src/claude/claude.c src/claude/json.c src/claude/sandbox.c src/claude/tools.c src/dsget/https.c \
+		$(find src/dsget/bearssl/src -name "*.c"); do
+	$CC $CFLAGS -std=gnu99 -Isrc/dsget -Isrc/dsget/bearssl/inc -Isrc/dsget/bearssl/src -DHC_BUILD_TIME=${T}UL \
+		-c $c -o obj/$(basename $c .c).o
+done
+mkdir -p root/usr/local/bin root/usr/local/share/claude
+# the stack: BearSSL's handshake and the JSON tree's recursion; 64 KB leaves room
+DSIX_STACK=65536 $CC $CFLAGS obj/*.o -o root/usr/local/bin/claude
+cp "$DSIX_ROOT/tools/claude/config.example" root/usr/local/share/claude/config.example
+rm -rf src obj
