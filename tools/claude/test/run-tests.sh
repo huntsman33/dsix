@@ -26,7 +26,15 @@ shell=/bin/sh
 editor=true
 command_timeout=5
 columns=40
+lockdown_root=$T/root
 EOC
+# a stand-in for the DSi's tree, as DSLinux leaves it (umask 0): tightened by the first start
+mkdir -p "$T/root/etc" "$T/root/usr/local/bin" "$T/root/var/lib/dspkg" "$T/root/var/run" "$T/root/tmp" "$T/root/home"
+echo root > "$T/root/etc/passwd"; echo x > "$T/root/var/lib/dspkg/doom.files"; echo x > "$T/root/var/run/pid"
+echo notes > "$T/root/home/notes.txt"
+chmod 666 "$T/root/etc/passwd" "$T/root/var/lib/dspkg/doom.files" "$T/root/var/run/pid"; chmod 777 "$T/root/usr/local/bin"
+chmod 1777 "$T/root/tmp"; chown 2000:2000 "$T/root/home/notes.txt"
+rm -f /var/lib/claude/lockdown-done
 export CLAUDE_CONFIG="$T/config" ANTHROPIC_API_KEY=sk-test-key
 # the CLI's own folder is a fixed place; tests use a private copy through state_dir... (it is not a setting: keep the default
 # but make sure it exists) -> use a bind? Simpler: the default /var/lib/claude on the test PC.
@@ -78,6 +86,8 @@ check "request has model, stream, adaptive thinking, effort, caching, fallbacks"
 check "headers: key, version, fallback beta" "python3 -c \"import json,sys; h={k.lower():v for k,v in json.load(open('$R/req-0.json'))['headers'].items()}; sys.exit(0 if h['x-api-key']=='sk-test-key' and h['anthropic-version']=='2026-10-21' and h['anthropic-beta']=='server-side-fallback-2026-07-01' else 1)\""
 check "tool results answer every tool call, in one message" "python3 -c \"import json,sys; m=json.load(open('$R/req-3.json'))['body']['messages'][-1]; ids=[c['tool_use_id'] for c in m['content']]; sys.exit(0 if ids==['t3','t3b','t4','t5','t6'] else 1)\""
 check "typographic characters shown as ASCII" "grep -q \"I'll write a script -- here goes.\" $T/out1.txt"
+check "first start: files outside the workspace closed to the sandbox user" "[ \$(stat -c %a $T/root/etc/passwd) = 644 ] && [ \$(stat -c %a $T/root/usr/local/bin) = 755 ] && [ \$(stat -c %a $T/root/var/lib/dspkg/doom.files) = 644 ] && [ \$(stat -c %u $T/root/home/notes.txt) = 0 ]"
+check "lockdown leaves sticky folders, /var/run and the workspace alone" "[ \$(stat -c %a $T/root/tmp) = 1777 ] && [ \$(stat -c %a $T/root/var/run/pid) = 666 ] && [ \$(stat -c %u $T/ws/hello.sh) = 2000 ]"
 check "the answer is shown" "grep -q 'All done.' $T/out1.txt"
 check "the conversation was saved, root only" "[ \$(stat -c %a /var/lib/claude/conversation.json) = 600 ]"
 check "/cost reports tokens" "grep -q '500 input tokens' $T/out1.txt"
@@ -109,7 +119,7 @@ echo "---- output of test 1 ----"; cat "$T/out1.txt"
 echo "---- output of test 2 ----"; cat "$T/out2.txt"
 echo "---- --check (first lines) ----"; head -20 "$T/out3.txt"
 [ "${RMKEY:-}" = 1 ] && rm -f $SECRET
-rm -f /var/lib/claude/conversation.json /var/lib/claude/tls-sessions
+rm -f /var/lib/claude/conversation.json /var/lib/claude/tls-sessions /var/lib/claude/lockdown-done
 echo "$PASS passed, $FAIL failed"
 rm -rf "$T"
 [ $FAIL = 0 ]

@@ -1,6 +1,6 @@
 # claude: Claude on the DSi
 
-**Status (2026-12-03): built and tested on a PC (26 host tests pass), not yet run on the console.** Phase 5 of [PLAN.md](../PLAN.md).
+**Status (2026-12-04): built and tested on a PC (28 host tests pass). On the console, `claude --check` found system files left world-writable by umask 0; version 1.1 adds the lockdown that closes them.** Phase 5 of [PLAN.md](../PLAN.md).
 
 `claude` is a command-line client for the Claude API that runs on the DSi. You chat with Claude, and Claude can write shell
 scripts in a workspace folder, edit them and run them, as tool calls. You can open any of those files in vi and run them
@@ -14,6 +14,7 @@ claude -p "TEXT"    one message, print the answer, leave
 claude -y           Claude's sandboxed commands run without asking
 claude -m MODEL     another model for this run
 claude --check      test the sandbox: what could Claude's commands change?
+claude --lockdown   close every file outside the workspace to Claude's commands again
 ```
 
 In the chat:
@@ -85,13 +86,21 @@ Jack's requirement: Claude's tools must not be able to corrupt the ROM or the sy
    write as root.
 5. **The CLI's own folder is never reachable by tools**, not even with your yes: `/var/lib/claude` (the API key, the saved
    conversation, the TLS sessions) is root-only (mode 0700), and the editor tool refuses it outright.
-6. **Anything outside the sandbox needs your yes:** the `system_command` tool and editor paths outside the workspace show
+6. **Lockdown: system files are closed to the sandbox user.** DSLinux boots with umask 0, so files that the boot scripts
+   write (`/etc/passwd`, `/etc/hosts`) and that `dspkg` installs (`/var/lib/dspkg/installed/*`, `/usr/local/bin`) come out
+   world-writable, and the first `claude --check` on the console found 37 of them. So on its first start (or with
+   `claude --lockdown`) the CLI walks the whole tree and removes group and other write permission from everything outside
+   the workspace, and gives any file the sandbox user owns there back to root. It leaves `/proc`, `/sys`, `/dev`, `/tmp`,
+   `/var/tmp`, `/var/run`, `/var/lock` and sticky folders alone. Every later start does a quick pass over the folders where
+   new files appear (`/etc`, `/var`, `/home`, `/usr/local`, `/opt`, `/root` and their `/media/linux` copies). `lockdown=0`
+   turns it off.
+7. **Anything outside the sandbox needs your yes:** the `system_command` tool and editor paths outside the workspace show
    exactly what will happen and wait for `y`.
 
 `claude --check` tests the sandbox on the console: it becomes the sandbox user, tries to create files in `/`, `/bin`,
 `/usr/bin`, `/usr/local/bin`, `/etc`, `/home`, `/var/lib/dspkg`, `/media/linux`, `/boot`, `/lib`, tries to change
 `/usr/bin/dspkg` and `/etc/passwd` and to read the API key, and then walks the whole file tree looking for anything else it
-could write. It ends with `Sandbox check: PASS` or lists what failed.
+could write. It ends with `Sandbox check: PASS` or lists what failed (and suggests `claude --lockdown`).
 
 What the sandbox does **not** stop:
 
@@ -100,6 +109,8 @@ What the sandbox does **not** stop:
   the free space with files up to 4 MB each. That breaks nothing, and deleting the files in `/home/claude` undoes it.
 - **Using up memory or CPU.** There is no MMU and no memory limit per process on 2.6.14, so a script can still make the DSi slow
   or run out of memory until the timeout ends it. Worst case is a reboot, with no damage to the card.
+- **Files root creates while the CLI runs** (for example a new `/etc/resolv.conf` from DHCP) are world-writable until
+  the next start's quick pass. The real fix is `umask 022` early in the ROM's boot script, which needs a new ROM.
 - **A program that leaves its session** (calls `setsid` itself) can outlive the command. It still runs as the sandbox user.
 - What you approve. A `system_command` runs as root.
 

@@ -34,6 +34,8 @@ typedef struct {
 	char state_dir[256];
 	int columns;			/* screen width for word wrapping (0: no wrapping) */
 	int verbose;
+	int lockdown;			/* 1: close files outside the workspace to the sandbox user (sandbox.c) */
+	char lockdown_root[256];	/* "" (the real /), or a test tree */
 } config;
 
 extern config cfg;
@@ -47,6 +49,7 @@ void fs_as_sandbox(int on);			/* file operations as the sandbox user (setfsuid) 
 int run_command(const char *cmd, int sandboxed, int timeout_s, int live, sb *out, int *timed_out);
 int run_interactive(char *const argv[], int sandboxed);
 int sandbox_check(void);				/* claude --check */
+long sandbox_lockdown(int full);		/* close system files to the sandbox user; returns what changed */
 
 /* tools.c */
 void tools_declare(jv *tools);

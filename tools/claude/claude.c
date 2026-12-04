@@ -273,6 +273,7 @@ static void set_defaults(void)
 	cfg.nproc = 16;
 	snprintf(cfg.shell, sizeof cfg.shell, "/bin/hush");
 	cfg.columns = -1;
+	cfg.lockdown = 1;
 }
 
 static void set_option(const char *k, const char *v, const char *where, int line)
@@ -296,6 +297,8 @@ static void set_option(const char *k, const char *v, const char *where, int line
 	STR("shell", shell)
 	STR("editor", editor)
 	NUM("columns", columns)
+	NUM("lockdown", lockdown)
+	STR("lockdown_root", lockdown_root)
 	if (strcmp(k, "thinking") == 0) { thinking_on = atoi(v); return; }
 	if (strcmp(k, "ascii") == 0) { ascii_only = atoi(v); return; }
 	fprintf(stderr, "claude: %s line %d: unknown setting \"%s\"\n", where, line, k);
@@ -1052,6 +1055,7 @@ static void usage(void)
 		"  -y          run Claude's sandboxed commands without asking (system commands are always asked)\n"
 		"  -v          show connections and timings\n"
 		"  --check     test the sandbox: what can Claude's commands change?\n"
+		"  --lockdown  close every file outside the workspace to Claude's commands (done once by itself)\n"
 		"Settings: " DEFAULT_STATE "/config (key=value lines); the API key: " DEFAULT_STATE "/api-key\n", stderr);
 }
 
@@ -1083,7 +1087,7 @@ int main(int argc, char **argv)
 	static char proxy[256];
 	const char *once = NULL, *model = NULL, *conf;
 	char line[4096], err[400];
-	int cont = 0, check = 0, i, yes = 0, verbose = 0;
+	int cont = 0, check = 0, lockdown = 0, i, yes = 0, verbose = 0;
 	struct sigaction sa;
 	int have_conv;
 
@@ -1101,6 +1105,8 @@ int main(int argc, char **argv)
 			model = argv[++i];
 		else if (strcmp(argv[i], "--check") == 0)
 			check = 1;
+		else if (strcmp(argv[i], "--lockdown") == 0)
+			lockdown = 1;
 		else if (strcmp(argv[i], "--version") == 0) {
 			puts("claude " CLAUDE_VERSION);
 			return 0;
@@ -1132,6 +1138,28 @@ int main(int argc, char **argv)
 	detect_tools();
 	if (check)
 		return sandbox_check();
+	{
+		/* the first time (and with --lockdown) the whole tree, after that the folders where new files appear */
+		char mark[300];
+		int full = lockdown;
+		long n;
+		snprintf(mark, sizeof mark, "%s/lockdown-done", cfg.state_dir);
+		if (access(mark, F_OK) != 0)
+			full = 1;
+		if (full && cfg.can_drop && cfg.lockdown)
+			say("Closing system files to Claude's commands (the first time takes a minute or two)...");
+		n = sandbox_lockdown(full);
+		if (full && cfg.can_drop && cfg.lockdown) {
+			int fd = open(mark, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+			if (fd >= 0)
+				close(fd);
+			say("%ld permissions tightened. claude --check should now pass.", n);
+		} else if (n > 0 && verbose) {
+			say("(%ld permissions tightened)", n);
+		}
+		if (lockdown)
+			return 0;
+	}
 	if (load_key() < 0) {
 		fprintf(stderr, "claude: no API key. Put it in %s (one line, mode 0600, owned by root): on the PC, run\n"
 			"  scripts/install-claude-key.sh (docs/CLAUDE-CLI.md), or here: echo KEY > %s; chmod 600 %s\n",

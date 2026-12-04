@@ -469,6 +469,99 @@ static void walk(int depth)
 	closedir(d);
 }
 
+/* ---- tightening permissions outside the workspace ---------------------------------------------------------------------------
+ * Found on the console 2026-12-04 (claude --check): DSLinux boots with umask 0, so files that the boot scripts, dspkg or the
+ * user's shell create are writable by everyone (/etc/passwd, /etc/hosts, /usr/local/bin, /var/lib/dspkg/...). Every program
+ * on the DSi runs as root, which ignores these bits, so removing group and other write permission changes nothing for the
+ * system, and it closes those files to the sandbox user. Anything outside the workspace that belongs to the sandbox user is
+ * given back to root. Sticky folders (/tmp-like) are left as they are. */
+
+static long n_fixed;
+
+static int lock_skip(const char *full)
+{
+	const char *p = full + strlen(cfg.lockdown_root);	/* tests run it on a copy of a tree (lockdown_root) */
+	if (!*p)
+		p = "/";
+	return under(full, cfg.ws_real) || strcmp(p, "/proc") == 0 || strcmp(p, "/sys") == 0 || strcmp(p, "/dev") == 0
+		|| strcmp(p, "/tmp") == 0 || strcmp(p, "/var/tmp") == 0 || strcmp(p, "/var/run") == 0 || strcmp(p, "/var/lock") == 0
+		|| strcmp(p, "/media/linux/var/tmp") == 0 || strcmp(p, "/media/linux/var/run") == 0
+		|| strcmp(p, "/media/linux/var/lock") == 0;
+}
+
+static void lock_one(const struct stat *st)
+{
+	if (st->st_uid == (uid_t)cfg.uid || st->st_gid == (gid_t)cfg.gid) {
+		if (chown(walk_path, 0, 0) == 0)
+			n_fixed++;
+	}
+	if ((st->st_mode & 022) && !(S_ISDIR(st->st_mode) && (st->st_mode & S_ISVTX))) {
+		if (chmod(walk_path, st->st_mode & 07755) == 0)
+			n_fixed++;
+	}
+}
+
+static void lock_walk(int depth, int recurse)
+{
+	DIR *d;
+	struct dirent *e;
+	struct stat st;
+	size_t len = strlen(walk_path);
+	if (depth > 24 || lock_skip(walk_path))
+		return;
+	d = opendir(walk_path);
+	if (!d)
+		return;
+	while ((e = readdir(d)) != NULL) {
+		if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+			continue;
+		if (len + strlen(e->d_name) + 2 >= sizeof walk_path)
+			continue;
+		snprintf(walk_path + len, sizeof walk_path - len, "%s%s", len == 1 ? "" : "/", e->d_name);
+		if (lstat(walk_path, &st) == 0 && !S_ISLNK(st.st_mode) && !lock_skip(walk_path)) {
+			if (S_ISDIR(st.st_mode) || S_ISREG(st.st_mode))
+				lock_one(&st);
+			if (S_ISDIR(st.st_mode) && recurse)
+				lock_walk(depth + 1, recurse);
+		}
+		walk_path[len] = 0;
+	}
+	closedir(d);
+}
+
+static void lock_path(const char *name, int recurse)
+{
+	struct stat st;
+	char p[600];
+	snprintf(p, sizeof p, "%s%s", cfg.lockdown_root, strcmp(name, "/") == 0 && cfg.lockdown_root[0] ? "" : name);
+	if (lstat(p, &st) < 0 || S_ISLNK(st.st_mode) || lock_skip(p))
+		return;
+	snprintf(walk_path, sizeof walk_path, "%s", p);
+	lock_one(&st);
+	if (S_ISDIR(st.st_mode))
+		lock_walk(0, recurse);
+}
+
+long sandbox_lockdown(int full)
+{
+	static const char *quick[] = { "/etc", "/var", "/home", "/usr/local", "/opt", "/root", "/media/linux/etc",
+		"/media/linux/var", "/media/linux/home", NULL };
+	int i;
+	if (!cfg.can_drop || !cfg.lockdown)
+		return 0;
+	n_fixed = 0;
+	if (full) {
+		lock_path("/", 1);
+	} else {
+		/* every start: the folders where new files keep appearing, and the top of the card's image */
+		for (i = 0; quick[i]; i++)
+			lock_path(quick[i], 1);
+		lock_path("/media/linux", 0);
+		lock_path("/usr", 0);
+	}
+	return n_fixed;
+}
+
 static int expect_refused(const char *what, const char *path, int flags, int *fails)
 {
 	int fd = open(path, flags, 0644);
@@ -536,5 +629,8 @@ int sandbox_check(void)
 		printf("ok    nothing outside the workspace and /tmp is writable\n");
 	}
 	printf(fails ? "Sandbox check: %d FAILED\n" : "Sandbox check: PASS\n", fails);
+	if (fails)
+		printf("claude --lockdown closes what is open (it removes group and other write permission outside the workspace;\n"
+			"everything on the DSi runs as root, so nothing else changes). Then run claude --check again.\n");
 	return fails ? 1 : 0;
 }
