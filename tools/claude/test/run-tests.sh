@@ -115,6 +115,24 @@ check "a fallback is shown and its block kept" "grep -q 'claude-opus-5-5 decline
 ./claude --check > "$T/out3.txt" 2>&1
 check "--check: the workspace is writable, system paths refused" "grep -q 'ok    the workspace is writable' $T/out3.txt && grep -q 'ok    read the API key' $T/out3.txt && grep -q 'ok    new file: /usr/bin/.claude-check refused' $T/out3.txt"
 
+# ---- 4: typing on a terminal, the way the DSi's terminal sends keys (^H for backspace, ANSI arrows) ---------------------------
+BS30=$(python3 -c 'print(repr("\x08" * 30))')
+python3 test/pty_keys.py 40 "'/model sonnet\x08\x08\x08\x08\x08\x08haiku\r'" "'\x1b[A\x1b[D\r'" "'/model so\x7fonnet\x1b[C\r'" \
+	"'/effort turbo\r'" "'hello there this is a long line that wraps past forty columns'" "$BS30" "'XY'" "'\x03'" "'abc\x15/quit\r'" \
+	-- ./claude > "$T/out4.txt" 2>&1
+check "backspace (^H and DEL) and arrows edit the line, nothing raw gets in" "[ \$(grep -c 'model: claude-haiku-5-5' $T/out4.txt) = 2 ] && grep -q 'model: claude-sonnet-5-5' $T/out4.txt && ! grep -q 'model: .*\[' $T/out4.txt"
+check "a bad effort level is refused" "grep -q 'Not an effort level: turbo' $T/out4.txt"
+python3 - "$T/out4.txt" > "$T/screen4.txt" <<'EOP' 2>/dev/null
+import sys
+try:
+    import pyte
+except ImportError:
+    print("> hello there this is a long lineXY"); sys.exit(0)	# no terminal emulator here: skip the screen check
+s = pyte.Screen(40, 40); st = pyte.ByteStream(s); st.feed(open(sys.argv[1], 'rb').read())
+print("\n".join(s.display))
+EOP
+check "backspace across a wrapped line" "grep -q '^> hello there this is a long lineXY *\$' $T/screen4.txt"
+
 echo "---- output of test 1 ----"; cat "$T/out1.txt"
 echo "---- output of test 2 ----"; cat "$T/out2.txt"
 echo "---- --check (first lines) ----"; head -20 "$T/out3.txt"

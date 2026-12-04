@@ -18,6 +18,8 @@
 #include <signal.h>
 #include <termios.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
+#include <sys/time.h>
 #include <sys/stat.h>
 #include "claude.h"
 #include "https.h"
@@ -204,10 +206,210 @@ void say(const char *fmt, ...)
 
 /* ---- input ----------------------------------------------------------------------------------------------------------------- */
 
-/* one line from the keyboard (without the newline); -1 at the end of input, -2 when Ctrl-C cut it short */
-static int read_line(char *buf, size_t max)
+/* One line from the keyboard (without the newline), after printing PROMPT at the start of a line; -1 at the end of input,
+ * -2 when Ctrl-C cut it short. On a terminal the CLI edits the line itself instead of leaving it to the kernel: the DSi's
+ * terminal sends ^H for backspace (the tty's erase key is DEL) and ANSI codes for the arrows, which the kernel's line mode
+ * would put into the text. Backspace (^H or DEL), Ctrl-U (the whole line), Ctrl-W (a word), up and down (earlier lines),
+ * Ctrl-D (leave, on an empty line). Other control keys and escape codes are ignored, so they never reach the text. */
+#define HIST_N	8
+static char hist[HIST_N][512];
+static int hist_len;
+
+static void term_write(const char *s, size_t n)
+{
+	while (n > 0) {
+		ssize_t w = write(1, s, n);
+		if (w < 0 && errno == EINTR)
+			continue;
+		if (w <= 0)
+			return;
+		s += w;
+		n -= (size_t)w;
+	}
+}
+
+static int term_cols(void)
+{
+	struct winsize w;
+	if (ioctl(1, TIOCGWINSZ, &w) == 0 && w.ws_col > 0)
+		return w.ws_col;
+	return cfg.columns > 0 ? cfg.columns : 0;
+}
+
+typedef struct {
+	char *buf;
+	size_t max, n;		/* bytes */
+	int plen, width, cols;	/* the prompt's width, the text's width in characters, the screen's */
+} line_ed;
+
+/* After a character lands in the last column, terminals differ on where the cursor is (some wait to wrap until the next
+ * character). Writing a space and a backspace there puts it at the start of the next row on all of them. */
+static void ed_fix_wrap(line_ed *e)
+{
+	if (e->cols > 0 && (e->plen + e->width) % e->cols == 0)
+		term_write(" \b", 2);
+}
+
+static void ed_insert(line_ed *e, unsigned char c)
+{
+	if (e->n + 1 >= e->max)
+		return;
+	e->buf[e->n++] = (char)c;
+	term_write((const char *)&c, 1);
+	if ((c & 0xc0) != 0x80) {	/* not a UTF-8 continuation byte: one more character on the screen */
+		e->width++;
+		ed_fix_wrap(e);
+	}
+}
+
+static int ed_erase(line_ed *e)
+{
+	if (!e->n)
+		return 0;
+	while (e->n > 0 && ((unsigned char)e->buf[e->n - 1] & 0xc0) == 0x80)
+		e->n--;
+	if (e->n > 0)
+		e->n--;
+	if (e->cols > 0 && (e->plen + e->width) % e->cols == 0) {
+		/* the cursor is at the start of a row: go to the end of the row above and clear the last cell */
+		char seq[24];
+		int k = snprintf(seq, sizeof seq, "\033[A\033[%dC\033[K", e->cols - 1);
+		term_write(seq, (size_t)k);
+	} else
+		term_write("\b \b", 3);
+	e->width--;
+	e->buf[e->n] = 0;
+	return 1;
+}
+
+static void ed_replace(line_ed *e, const char *text)
+{
+	while (ed_erase(e))
+		;
+	while (*text)
+		ed_insert(e, (unsigned char)*text++);
+}
+
+static int read_key(unsigned char *c, int wait_ms)
+{
+	if (wait_ms >= 0) {
+		struct timeval tv;
+		fd_set fds;
+		FD_ZERO(&fds);
+		FD_SET(0, &fds);
+		tv.tv_sec = 0;
+		tv.tv_usec = wait_ms * 1000;
+		if (select(1, &fds, NULL, NULL, &tv) <= 0)
+			return 0;
+	}
+	return (int)read(0, c, 1);
+}
+
+static int read_line_term(const char *prompt, char *buf, size_t max, int keep)
+{
+	struct termios old, raw;
+	line_ed e;
+	int rc = 0, h = hist_len, pending = 0;
+	unsigned char c, pend = 0;
+	if (tcgetattr(0, &old) < 0)
+		return -3;
+	raw = old;
+	raw.c_lflag &= ~(ICANON | ECHO | ECHOE | ECHOK | ECHONL | IEXTEN);
+	raw.c_lflag |= ISIG;			/* Ctrl-C still sends SIGINT */
+	raw.c_iflag &= ~(IXON | INLCR | IGNCR);
+	raw.c_iflag |= ICRNL;
+	raw.c_cc[VMIN] = 1;
+	raw.c_cc[VTIME] = 0;
+	if (tcsetattr(0, TCSADRAIN, &raw) < 0)
+		return -3;
+	memset(&e, 0, sizeof e);
+	e.buf = buf;
+	e.max = max;
+	e.plen = (int)strlen(prompt);
+	e.cols = term_cols();
+	buf[0] = 0;
+	term_write(prompt, strlen(prompt));
+	for (;;) {
+		int r;
+		if (pending) {			/* the key after a lone ESC */
+			c = pend;
+			pending = 0;
+			r = 1;
+		} else
+			r = read_key(&c, -1);
+		if (r < 0 && errno == EINTR && !g_interrupted)
+			continue;
+		if (r < 0 && g_interrupted) {
+			g_interrupted = 0;
+			rc = -2;
+			break;
+		}
+		if (r <= 0) {
+			rc = -1;
+			break;
+		}
+		if (c == '\n' || c == '\r') {
+			rc = 0;
+			break;
+		} else if (c == 8 || c == 127)
+			ed_erase(&e);
+		else if (c == 21)			/* Ctrl-U */
+			ed_replace(&e, "");
+		else if (c == 23) {			/* Ctrl-W */
+			while (e.n > 0 && buf[e.n - 1] == ' ')
+				ed_erase(&e);
+			while (e.n > 0 && buf[e.n - 1] != ' ')
+				ed_erase(&e);
+		} else if (c == 4) {			/* Ctrl-D */
+			if (!e.n) {
+				rc = -1;
+				break;
+			}
+		} else if (c == 27) {			/* an escape code: ESC [ or ESC O, parameters, a final letter */
+			unsigned char k;
+			if (read_key(&k, 100) <= 0)
+				continue;
+			if (k != '[' && k != 'O') {
+				pend = k;
+				pending = 1;
+				continue;
+			}
+			do {
+				if (read_key(&k, 100) <= 0)
+					break;
+			} while (k < 0x40 || k > 0x7e);
+			if (keep && k == 'A' && h > 0)
+				ed_replace(&e, hist[--h]);
+			else if (keep && k == 'B' && h < hist_len) {
+				h++;
+				ed_replace(&e, h < hist_len ? hist[h] : "");
+			}
+		} else if (c >= 32 || c == '\t')
+			ed_insert(&e, c == '\t' ? ' ' : c);
+	}
+	tcsetattr(0, TCSADRAIN, &old);
+	term_write("\n", 1);
+	if (rc < 0)
+		return rc;
+	if (keep && e.n > 0 && e.n < sizeof hist[0] && (!hist_len || strcmp(hist[hist_len - 1], buf) != 0)) {
+		if (hist_len == HIST_N) {
+			memmove(hist[0], hist[1], sizeof hist[0] * (HIST_N - 1));
+			hist_len--;
+		}
+		snprintf(hist[hist_len++], sizeof hist[0], "%s", buf);
+	}
+	return (int)e.n;
+}
+
+static int read_line(const char *prompt, char *buf, size_t max, int keep)
 {
 	size_t n;
+	int rc;
+	out_flush();
+	if (isatty(0) && isatty(1) && (rc = read_line_term(prompt, buf, max, keep)) != -3)
+		return rc;
+	fputs(prompt, stdout);
+	fflush(stdout);
 	clearerr(stdin);
 	if (!fgets(buf, (int)max, stdin)) {
 		if (g_interrupted) {
@@ -230,9 +432,9 @@ int ask_user(const char *question, const char *choices)
 	out_flush();
 	for (tries = 0; tries < 3; tries++) {
 		int n;
-		printf("%s: ", question);
-		fflush(stdout);
-		n = read_line(line, sizeof line);
+		char prompt[300];
+		snprintf(prompt, sizeof prompt, "%s: ", question);
+		n = read_line(prompt, line, sizeof line, 0);
 		if (n < 0)
 			return 0;
 		if (n > 0 && strchr(choices, tolower((unsigned char)line[0])))
@@ -925,7 +1127,8 @@ static void help(void)
 		"/ls          the workspace's files\n"
 		"/retry       send the last message again\n"
 		"/clear       start a new conversation\n"
-		"/model NAME  /effort LEVEL  change the model or effort\n"
+		"/model NAME  opus, sonnet, haiku or a full name\n"
+		"/effort LEVEL low, medium, high, xhigh, max\n"
 		"/auto on|off run Claude's sandboxed commands without asking\n"
 		"/cost        tokens used\n"
 		"/quit        leave (the conversation is kept: claude -c)");
@@ -979,6 +1182,24 @@ static void new_conversation(void)
 }
 
 /* returns 1 to quit */
+/* "opus", "sonnet", "haiku" and "fable" stand for the latest of each; anything else must look like a model id */
+static const char *model_name(const char *in)
+{
+	static const char *short_names[][2] = { { "opus", "claude-opus-5-5" }, { "sonnet", "claude-sonnet-5-5" },
+		{ "haiku", "claude-haiku-5-5" }, { "fable", "claude-fable-5-2" } };
+	size_t i;
+	const char *p;
+	for (i = 0; i < sizeof short_names / sizeof *short_names; i++)
+		if (strcmp(in, short_names[i][0]) == 0)
+			return short_names[i][1];
+	if (strlen(in) >= sizeof cfg.model)
+		return NULL;
+	for (p = in; *p; p++)
+		if (!isalnum((unsigned char)*p) && *p != '-' && *p != '.' && *p != '_' && *p != '@' && *p != ':')
+			return NULL;
+	return in;
+}
+
 static int command(const char *line, int *send_retry)
 {
 	char cmd[32];
@@ -1013,12 +1234,25 @@ static int command(const char *line, int *send_retry)
 		else
 			say("Nothing to send: the last message is Claude's.");
 	} else if (strcmp(cmd, "model") == 0) {
-		if (*arg)
-			snprintf(cfg.model, sizeof cfg.model, "%s", arg);
+		if (*arg) {
+			const char *m = model_name(arg);
+			if (m)
+				snprintf(cfg.model, sizeof cfg.model, "%s", m);
+			else
+				say("Not a model name: %s (try opus, sonnet, haiku or a full name like claude-sonnet-5-5)", arg);
+		}
 		say("model: %s", cfg.model);
 	} else if (strcmp(cmd, "effort") == 0) {
-		if (*arg)
-			snprintf(cfg.effort, sizeof cfg.effort, "%s", arg);
+		if (*arg) {
+			static const char *levels[] = { "low", "medium", "high", "xhigh", "max", "default" };
+			size_t i;
+			for (i = 0; i < sizeof levels / sizeof *levels && strcmp(arg, levels[i]) != 0; i++)
+				;
+			if (i == sizeof levels / sizeof *levels)
+				say("Not an effort level: %s (low, medium, high, xhigh, max, default)", arg);
+			else
+				snprintf(cfg.effort, sizeof cfg.effort, "%s", strcmp(arg, "default") == 0 ? "" : arg);
+		}
 		say("effort: %s", cfg.effort[0] ? cfg.effort : "(the model's default)");
 	} else if (strcmp(cmd, "auto") == 0) {
 		if (strcmp(arg, "on") == 0)
@@ -1207,17 +1441,13 @@ int main(int argc, char **argv)
 		sb msg;
 		int n, retry = 0, mark;
 		sb_init(&msg);
-		printf("> ");
-		fflush(stdout);
 		for (;;) {
-			n = read_line(line, sizeof line);
+			n = read_line(msg.len ? ". " : "> ", line, sizeof line, 1);
 			if (n < 0)
 				break;
 			if (n > 0 && line[n - 1] == '\\') {	/* go on to the next line */
 				sb_add(&msg, line, (size_t)n - 1);
 				sb_addc(&msg, '\n');
-				printf(". ");
-				fflush(stdout);
 				continue;
 			}
 			sb_add(&msg, line, (size_t)n);
