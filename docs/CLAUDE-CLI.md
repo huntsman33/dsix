@@ -1,6 +1,6 @@
 # claude: Claude on the DSi
 
-**Status (2026-12-04): built and tested on a PC (28 host tests pass). On the console, `claude --check` found system files left world-writable by umask 0; version 1.1 adds the lockdown that closes them.** Phase 5 of [PLAN.md](../PLAN.md).
+**Status (2026-12-04): built and tested on a PC (31 host tests pass). On the console, `claude --check` found system files left world-writable by umask 0; version 1.1 adds the lockdown that closes them, and `--check` passes on the console. Version 1.2 handles the DSi terminal's backspace and arrow keys.** Phase 5 of [PLAN.md](../PLAN.md).
 
 `claude` is a command-line client for the Claude API that runs on the DSi. You chat with Claude, and Claude can write shell
 scripts in a workspace folder, edit them and run them, as tool calls. You can open any of those files in vi and run them
@@ -25,13 +25,19 @@ In the chat:
 /ls            the workspace's files
 /retry         send the last message again (after a network error)
 /clear         start a new conversation
-/model NAME    /effort LEVEL    change the model or the effort (low, medium, high, xhigh, max)
+/model NAME    opus, sonnet, haiku (the latest of each) or a full model id
+/effort LEVEL   low, medium, high, xhigh, max (or default)
 /auto on|off   run Claude's sandboxed commands without asking
 /cost          tokens used this session and the approximate price
 /quit          leave (the conversation is kept for claude -c)
 ```
 
 A line that ends with `\` goes on to the next line. Ctrl-C stops Claude's answer or a running command.
+
+The CLI edits the input line itself, because the DSi's terminal sends `^H` for backspace (the kernel's line mode expects
+DEL) and ANSI codes for the arrow keys, which would otherwise end up in the text. Backspace (either code) deletes a character,
+also back across a wrapped line; Ctrl-U clears the line, Ctrl-W deletes a word; up and down bring back the last 8 lines;
+Ctrl-D on an empty line leaves. Left and right and other escape codes are ignored.
 
 ## Pieces
 
